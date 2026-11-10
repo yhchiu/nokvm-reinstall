@@ -20,5 +20,7 @@ EOF_MASK
     ip route replace default via "${router%% *}" dev "$interface"
     : > /etc/resolv.conf
     for server in $dns; do printf 'nameserver %s\n' "$server" >> /etc/resolv.conf; done
+    # Must be world-readable: Debian apt looks up DNS as user _apt.
+    chmod 644 /etc/resolv.conf
     ;;
 esac

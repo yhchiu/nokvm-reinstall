@@ -22,7 +22,16 @@ source "$WORK/state"
 (cd "$BOOT" && sha256sum -c "$WORK/boot.sha256")
 TMP=$(mktemp -d)
 PID=
-cleanup() { if [[ -n $PID ]]; then kill "$PID" 2>/dev/null || :; wait "$PID" 2>/dev/null || :; fi; rm -rf "$TMP"; }
+DISK=
+cleanup() {
+  if [[ -n $PID ]]; then kill "$PID" 2>/dev/null || :; wait "$PID" 2>/dev/null || :; fi
+  if [[ ${NOKVM_KEEP_DISK:-} == 1 ]]; then
+    mkdir -p /root/nokvm-e2e-keep
+    cp -a "$TMP/qemu.log" /root/nokvm-e2e-keep/qemu.log 2>/dev/null || :
+    if [[ -n $DISK && -f $DISK ]]; then mv "$DISK" /root/nokvm-e2e-keep/test-only.qcow2; fi
+  fi
+  rm -rf "$TMP"
+}
 trap cleanup EXIT
 DISK=$TMP/test-only.qcow2
 qemu-img create -f qcow2 "$DISK" 12G >/dev/null
@@ -50,6 +59,10 @@ qemu-system-x86_64 -m 4096 -nographic -no-reboot -kernel "$BOOT/vmlinuz-lts" \
   -drive "file=$DISK,if=virtio,format=qcow2" >"$TMP/qemu.log" 2>&1 &
 PID=$!
 wait_ssh
+# QEMU user-net DNS (10.0.2.3) drops lookups once apt fetches in parallel.
+# Public resolvers are reachable through slirp NAT; the rescue copies this
+# file into the target before apt runs.
+ssh_vm 'printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf; echo RESCUE_RESOLV; cat /etc/resolv.conf; wget -q -O /dev/null --timeout=20 https://deb.debian.org/debian/ && echo MIRROR_OK || echo MIRROR_FAIL'
 # All destructive operations below execute INSIDE the isolated VM on /dev/vda.
 # The only attached disk is the file created above with qemu-img.
 ssh_vm 'test -b /dev/vda && ! lsblk -no MOUNTPOINT /dev/vda | grep -q / && \
@@ -64,6 +77,11 @@ BOOTSTRAP="nokvm-reinstall target bootstrap $COMMON --hostname vm-e2e.example --
 printf 'BOOTSTRAP %s /dev/vda1\n' "$TARGET" | ssh_vm -tt "$BOOTSTRAP"
 printf 'INSTALL-GRUB /dev/vda\n' | ssh_vm -tt "nokvm-reinstall target finalize $COMMON --disk /dev/vda"
 ssh_vm "nokvm-reinstall target verify --root /mnt/target"
+# The installer VM is terminated below. GRUB's boot image is written to the
+# raw embedding area, but ext4 files can still sit in the guest page cache.
+# Killing QEMU without a flush boots GRUB and then drops to the prompt
+# because grub.cfg never reached the disk image.
+ssh_vm 'sync && umount /mnt/target && sync'
 kill "$PID" 2>/dev/null || :; wait "$PID" 2>/dev/null || :; PID=
 # Second boot from the disposable disk, not the rescue kernel.
 qemu-system-x86_64 -m 4096 -nographic -no-reboot -boot order=c \

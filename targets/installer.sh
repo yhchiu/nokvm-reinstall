@@ -123,6 +123,18 @@ cleanup_target_mounts() {
     done
 }
 
+# The rescue only configures IPv4. Debian apt follows AAAA answers first, which
+# fails on IPv4-only links (including QEMU user-net) and looks like a DNS error.
+target_apt() {
+    DEBIAN_FRONTEND=noninteractive chroot "$ROOT_DIR" /usr/bin/apt-get \
+        -o Acquire::ForceIPv4=true \
+        -o Acquire::Retries=5 \
+        -o Acquire::http::Timeout=30 \
+        -o Acquire::https::Timeout=30 \
+        -o Acquire::Queue-Mode=access \
+        "$@"
+}
+
 set_network() {
     local dir=$1
     mkdir -p "$dir/etc/network"
@@ -149,7 +161,7 @@ bootstrap() {
     case "$DISTRO" in debian13|ubuntu2404|almalinux9|rocky9) ;; *) nr_die 'Unsupported bootstrap distro';; esac
     validate_options
     if [[ $DISTRO == almalinux9 || $DISTRO == rocky9 ]]; then nr_rpm_bootstrap; return; fi
-    nr_require debootstrap; nr_require chroot; nr_require mount; nr_require umount; nr_require ssh-keygen
+    nr_require debootstrap; nr_require chroot; nr_require mount; nr_require umount; nr_require ssh-keygen; nr_require openssl
     IFS=' ' read -r release mirror kernel <<< "$(release_for "$DISTRO")"
     source=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE)
     [[ ! -f $ROOT_DIR/etc/os-release ]] || nr_die 'Target already contains an OS; refuse to overwrite'
@@ -159,11 +171,13 @@ bootstrap() {
     trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
     prepare_target_mounts "$ROOT_DIR"
     rm -f -- "$ROOT_DIR/etc/resolv.conf"
-    cp -L /etc/resolv.conf "$ROOT_DIR/etc/resolv.conf"
-    chroot "$ROOT_DIR" /usr/bin/apt-get update
-    DEBIAN_FRONTEND=noninteractive chroot "$ROOT_DIR" /usr/bin/apt-get install -y \
+    # apt methods run as the unprivileged _apt user. A 0600 resolv.conf,
+    # which the rescue creates under umask 077, makes every lookup fail.
+    install -m 644 /etc/resolv.conf "$ROOT_DIR/etc/resolv.conf"
+    target_apt update
+    target_apt install -y \
         "$kernel" initramfs-tools openssh-server ifupdown systemd-sysv ca-certificates sudo \
-        grub-common
+        grub-common e2fsprogs
     set_network "$ROOT_DIR"
     nr_target_link "$ROOT_DIR" "$IFACE" "$MAC"
     printf '%s\n' "$HOSTNAME" > "$ROOT_DIR/etc/hostname"
@@ -220,10 +234,10 @@ finalize() {
     trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
     prepare_target_mounts "$ROOT_DIR"
     if (( EFI == 1 )); then
-        DEBIAN_FRONTEND=noninteractive chroot "$ROOT_DIR" apt-get install -y grub-efi-amd64 efibootmgr
+        target_apt install -y grub-efi-amd64 efibootmgr
         chroot "$ROOT_DIR" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=nokvm
     else
-        DEBIAN_FRONTEND=noninteractive chroot "$ROOT_DIR" apt-get install -y grub-pc
+        target_apt install -y grub-pc
         chroot "$ROOT_DIR" grub-install --target=i386-pc "$DISK"
     fi
     chroot "$ROOT_DIR" update-initramfs -u -k all

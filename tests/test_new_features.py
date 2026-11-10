@@ -127,6 +127,57 @@ class ExtendedTests(unittest.TestCase):
         source = (ROOT / 'rescue/build.sh').read_text()
         self.assertIn('nr_sha256 "$NR_RPM_RUNTIME" "$NR_RPM_SHA"', source)
         self.assertIn('stage_rpm_runtime "$root"', source)
+        self.assertIn('linux-firmware-none', source)
+        self.assertIn('efibootmgr openssl', source)
+        installer = (ROOT / 'targets/installer.sh').read_text()
+        self.assertIn('Acquire::ForceIPv4=true', installer)
+        self.assertIn('Acquire::Queue-Mode=access', installer)
+        self.assertIn('install -m 644 /etc/resolv.conf', installer)
+        self.assertIn('e2fsprogs', installer)
+        e2e = (ROOT / 'tests/qemu-install-e2e.sh').read_text()
+        self.assertIn('sync && umount /mnt/target && sync', e2e)
+
+    def test_apk_special_mode_fallback_is_exact(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            db = root / 'lib/apk/db'
+            db.mkdir(parents=True)
+            (db / 'installed').write_text(
+                'C:pkg\nF:bin\nR:mount\na:0:0:4755\n'
+                'R:link\na:0:0:777\n'
+                'F:usr/bin\nR:wall\na:0:5:2755\n'
+            )
+            tool = root / 'bin'
+            tool.mkdir()
+            mount = tool / 'mount'
+            mount.write_text('mount')
+            mount.chmod(0o755)
+            link = tool / 'link'
+            link.symlink_to('mount')
+            wall_dir = root / 'usr/bin'
+            wall_dir.mkdir(parents=True)
+            wall = wall_dir / 'wall'
+            wall.write_text('wall')
+            wall.chmod(0o755)
+            log = root / 'apk.log'
+            log.write_text(
+                'WARNING: mount: failed to preserve bin/mount: permission\n'
+                'WARNING: util: failed to preserve usr/bin/wall: permission\n'
+            )
+            helper = (
+                f'source "{ROOT}/lib/common.sh"; '
+                f'nr_apk_transaction_ok 2 "{log}" && '
+                f'nr_apk_restore_special_modes "{root}"'
+            )
+            r = run('bash', '-euc', helper)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(mount.stat().st_mode & 0o7777, 0o4755)
+            self.assertEqual(wall.stat().st_mode & 0o7777, 0o2755)
+            self.assertTrue(link.is_symlink())
+            denied = log.with_name('bad.log')
+            denied.write_text('ERROR: unable to select packages:\n')
+            bad = run('bash', '-euc', f'source "{ROOT}/lib/common.sh"; nr_apk_transaction_ok 1 "{denied}"')
+            self.assertNotEqual(bad.returncode, 0)
 
 
 if __name__ == '__main__':

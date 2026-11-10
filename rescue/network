@@ -25,6 +25,7 @@ else
     ip addr add "$NR_ADDRESS" dev "$iface"
     ip route add default via "$NR_GATEWAY" dev "$iface"
     printf 'nameserver %s\n' "$NR_DNS" > /etc/resolv.conf
+    chmod 644 /etc/resolv.conf
 fi
 ip -4 addr show dev "$iface" | grep -q 'inet '
 ip -4 route show default | grep -q '^default '

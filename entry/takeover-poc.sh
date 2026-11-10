@@ -8,6 +8,7 @@ BASE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$BASE/lib/common.sh"
 cmd=${1:-help}; shift || :
 ROOTFS=/root/nokvm-rescue/rootfs
+case "$cmd" in live-check|live-prepare|live-execute) exec "$BASE/entry/takeover-live.sh" "$cmd" "$@";; esac
 while (($#)); do
     case "$1" in
       --rootfs) ROOTFS=${2:?}; shift 2;;
@@ -22,8 +23,10 @@ Entry: takeover (ISOLATED EXPERIMENTAL PoC ONLY)
 
 Tests the pivot_root concept in a throwaway private mount and PID namespace.
 It NEVER replaces real PID 1 and DOES NOT enter RAM rescue on the live host.
-No 'execute/live' command is provided: marcan/takeover.sh's PID 1 reexec
-technique remains unverified for contemporary systemd, kernels and storage.
+Additional unsafe entry available only on explicitly opted-in disposable systems:
+  nokvm-reinstall entry takeover live-check|live-prepare|live-execute
+The live backend is experimental and must NEVER be assumed safe on a remote
+server without independently verified out-of-band recovery.
 HELP
 }
 check() {

@@ -23,10 +23,11 @@ nr_rpm_repos_verified() {
     files=("$runtime/etc/yum.repos.d/"*.repo)
     shopt -u nullglob
     ((${#files[@]})) || nr_die 'RPM runtime has no repository files'
-    # Fail closed for explicitly unsigned repositories. DNF still enforces
-    # package signatures; the runtime image digest must be verified upstream.
+    # Fail closed for disabled PACKAGE signature checks. Some official EL9
+    # repositories legitimately have unsigned metadata (repo_gpgcheck=0).
+    # DNF enforces package GPG checks; pin provenance of the runtime upstream.
     for f in "${files[@]}"; do
-        if grep -Eiq '^[[:space:]]*(gpgcheck|repo_gpgcheck)[[:space:]]*=[[:space:]]*(0|false)[[:space:]]*$' "$f"; then
+        if grep -Eiq '^[[:space:]]*gpgcheck[[:space:]]*=[[:space:]]*(0|false)[[:space:]]*$' "$f"; then
             nr_die "Unsigned repository policy detected: $f"
         fi
     done
@@ -44,6 +45,7 @@ nr_rpm_bootstrap() {
     nr_log 'Starting RPM installroot with cryptographic package signature verification'
     # Runtime must be fully resident in RAM, away from target disk.
     mkdir -p "$runtime/mnt/nokvm-target" "$runtime"/{proc,sys,dev,run}
+    cp -L /etc/resolv.conf "$runtime/etc/resolv.conf"
     mount --bind "$ROOT_DIR" "$runtime/mnt/nokvm-target"
     mount --bind /dev "$runtime/dev"
     mount -t proc proc "$runtime/proc"
@@ -92,6 +94,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 CFG
+    mkdir -p "$ROOT_DIR/run/sshd"
     chroot "$ROOT_DIR" /usr/sbin/sshd -t
     touch "$ROOT_DIR/.autorelabel"
     printf '%s\n' "$DISTRO" > "$ROOT_DIR/root/nokvm-target"

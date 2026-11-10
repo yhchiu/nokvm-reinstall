@@ -19,8 +19,9 @@ make check
 ./bin/nokvm-reinstall rescue check
 ```
 
-Read [experimental usage](docs/USAGE.md) and
-[implementation status / unresolved gaps](docs/IMPLEMENTATION.md) before use.
+Read [experimental usage](docs/USAGE.md),
+[implementation status / unresolved gaps](docs/IMPLEMENTATION.md), and
+[local test report](docs/TEST_REPORT.md) before use.
 
 **Status by phase:** shared safety checks (1), Alpine RAM image builder (2),
 RAM network/SSH diagnostics (3), Debian/Ubuntu bootstraps plus Alma/Rocky

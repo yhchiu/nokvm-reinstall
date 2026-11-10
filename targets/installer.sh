@@ -8,6 +8,8 @@ BASE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 if [[ ! -e "$BASE/lib/common.sh" ]]; then BASE=/usr/local/lib/nokvm; fi
 # shellcheck source=../lib/common.sh
 source "$BASE/lib/common.sh"
+# shellcheck source=rpm.sh
+source "$BASE/targets/rpm.sh"
 
 cmd=${1:-help}; shift || :
 DISTRO= ROOT_DIR= DISK= HOSTNAME= MODE=dhcp IFACE= ADDRESS= GATEWAY= DNS= SSH_KEY= EFI=0
@@ -44,10 +46,10 @@ usage() {
 Usage:
   nokvm-reinstall target list
   nokvm-reinstall target plan --distro debian13|ubuntu2404|almalinux9|rocky9
-  nokvm-reinstall target bootstrap --distro debian13|ubuntu2404 --root /mnt/target \
+  nokvm-reinstall target bootstrap --distro debian13|ubuntu2404|almalinux9|rocky9 --root /mnt/target \
       --hostname host.example --ssh-key /root/your.pub --interface eno1 \
       [--network dhcp|static --address IP/CIDR --gateway IP --dns IP]
-  nokvm-reinstall target finalize --distro debian13|ubuntu2404 --root /mnt/target \
+  nokvm-reinstall target finalize --distro debian13|ubuntu2404|almalinux9|rocky9 --root /mnt/target \
       --disk /dev/sda [--efi]
   nokvm-reinstall target verify --root /mnt/target
 
@@ -55,8 +57,8 @@ Disk partitioning and filesystem mounting are manual. `bootstrap` writes the
 mounted target FS; `finalize` installs GRUB on the explicit disk. Both require
 typed confirmation, with no --yes bypass. Do not call finalize until verified.
 
-AlmaLinux/Rocky adapters provide plans only, pending an RPM-capable rescue
-installer and real hardware validation. They are NOT advertised bootable.
+AlmaLinux/Rocky need a distro-matched verified RPM runtime staged before
+rescue boot. RPM finalization and boot are NOT yet hardware validated.
 HELP
 }
 
@@ -126,8 +128,9 @@ set_network() {
 bootstrap() {
     validate_target
     local release mirror kernel source
-    case "$DISTRO" in debian13|ubuntu2404) ;; *) nr_die 'Only Debian 13 and Ubuntu 24.04 bootstraps are executable';; esac
+    case "$DISTRO" in debian13|ubuntu2404|almalinux9|rocky9) ;; *) nr_die 'Unsupported bootstrap distro';; esac
     validate_options
+    if [[ $DISTRO == almalinux9 || $DISTRO == rocky9 ]]; then nr_rpm_bootstrap; return; fi
     nr_require debootstrap; nr_require chroot; nr_require mount; nr_require umount; nr_require ssh-keygen
     IFS=' ' read -r release mirror kernel <<< "$(release_for "$DISTRO")"
     source=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE)
@@ -173,7 +176,8 @@ SSHCONF
 
 finalize() {
     validate_target
-    [[ $DISTRO == debian13 || $DISTRO == ubuntu2404 ]] || nr_die 'Unsupported distro for finalize'
+    case $DISTRO in debian13|ubuntu2404|almalinux9|rocky9) ;; *) nr_die 'Unsupported distro for finalize';; esac
+    if [[ $DISTRO == almalinux9 || $DISTRO == rocky9 ]]; then nr_rpm_finalize; return; fi
     [[ -f $ROOT_DIR/root/nokvm-target ]] && [[ $(cat "$ROOT_DIR/root/nokvm-target") == "$DISTRO" ]] || nr_die 'Missing bootstrap target marker'
     [[ $DISK == /dev/* && -b $DISK ]] || nr_die 'Use --disk /dev/<whole-disk> (block device)'
     local rootdev pk actual
@@ -217,7 +221,7 @@ verify() {
     printf 'Initramfs files:\n'; ls -l "$ROOT_DIR"/boot/initrd.img* 2>/dev/null || :
     printf 'Network:\n'; cat "$ROOT_DIR/etc/network/interfaces" 2>/dev/null || :
     printf 'Authorized keys: '; [[ -s $ROOT_DIR/root/.ssh/authorized_keys ]] && echo present || echo MISSING
-    printf 'GRUB config: '; [[ -s $ROOT_DIR/boot/grub/grub.cfg ]] && echo present || echo MISSING
+    printf 'GRUB config: '; [[ -s $ROOT_DIR/boot/grub/grub.cfg || -s $ROOT_DIR/boot/grub2/grub.cfg ]] && echo present || echo MISSING
 }
 
 case "$cmd" in
@@ -230,8 +234,10 @@ case "$cmd" in
                     'Steps: bootstrap -> verify -> finalize GRUB -> verify -> manual reboot' \
                     'Network: DHCP or simple static IPv4; key-only SSH' \
                     'NOT covered: disk partitioning, ESP creation, RAID/LVM, Secure Boot, full system acceptance tests';;
-            *) printf '%s\n' "Target: $DISTRO" 'Backend: documentation/plan only (RPM installroot not yet validated inside Alpine rescue)' \
-                    'Use a distribution-native Anaconda installer or a separately tested signed OS image.';;
+            *) printf '%s\n' "Target: $DISTRO" 'Backend: DNF installroot in a pre-staged, SHA256-verified matching RPM runtime' \
+                    'Requires trusted distro-matched OCI-exported runtime in rescue initramfs' \
+                    'Steps: bootstrap -> verify -> finalize GRUB -> verify -> manual reboot' \
+                    'NOT boot-tested on hardware; operator verifies GPG trust and EFI/BIOS compatibility';;
         esac;;
     bootstrap) bootstrap;;
     finalize) finalize;;

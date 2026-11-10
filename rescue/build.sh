@@ -26,11 +26,17 @@ NR_OVERRIDE_GRUB=0
 NR_OVERRIDE_NETWORK=0
 NR_STATE="$NR_WORK/state"
 NR_MARKER=nokvm-alpine-rescue
+NR_RPM_RUNTIME=
+NR_RPM_SHA=
+NR_RPM_DISTRO=
 
 usage() {
     cat <<'HELP'
 Usage: rescue/build.sh check|prepare|status|arm|disarm|cleanup [options]
   --ssh-key FILE          REQUIRED for prepare; public key (not a private key)
+  --rpm-runtime FILE      Optional trusted RPM DNF OCI-exported runtime tar
+  --rpm-runtime-sha256 H  Required SHA256 supplied independently
+  --rpm-runtime-distro D  almalinux9 or rocky9; must match runtime image
   --network static|dhcp   static clones current IPv4; dhcp still pins NIC MAC
   --interface NAME        Explicit existing uplink (must match primary route)
   --address IP/PREFIX     Static IP override
@@ -51,6 +57,9 @@ NR_IFACE= NR_ADDRESS= NR_GATEWAY= NR_DNS=
 while (($#)); do
     case "$1" in
       --ssh-key) NR_KEY=${2:?}; shift 2;;
+      --rpm-runtime) NR_RPM_RUNTIME=${2:?}; shift 2;;
+      --rpm-runtime-sha256) NR_RPM_SHA=${2:?}; shift 2;;
+      --rpm-runtime-distro) NR_RPM_DISTRO=${2:?}; shift 2;;
       --network) NR_MODE=${2:?}; shift 2;;
       --interface) NR_IFACE=${2:?}; shift 2;;
       --address) NR_ADDRESS=${2:?}; shift 2;;
@@ -130,6 +139,28 @@ fetch_base() {
     printf '%s  %s\n' "$hash" "$file" > "$NR_WORK/alpine-source.sha256"
 }
 
+stage_rpm_runtime() {
+    local root=$1 dest=$1/opt/nokvm/rpm-runtime image_id
+    [[ -f $NR_RPM_RUNTIME && ! -L $NR_RPM_RUNTIME ]] || nr_die 'Invalid --rpm-runtime file'
+    [[ $NR_RPM_DISTRO == almalinux9 || $NR_RPM_DISTRO == rocky9 ]] || nr_die 'Invalid --rpm-runtime-distro'
+    nr_sha256 "$NR_RPM_RUNTIME" "$NR_RPM_SHA"
+    # Refuse path traversal/absolute entries before extraction. The trusted
+    # OCI image + supplied SHA is the remaining supply-chain boundary.
+    if tar -tf "$NR_RPM_RUNTIME" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+        nr_die 'Unsafe tar paths in RPM runtime'
+    fi
+    mkdir -p "$dest"
+    tar --numeric-owner -xf "$NR_RPM_RUNTIME" -C "$dest"
+    [[ -x $dest/usr/bin/dnf && -r $dest/etc/os-release ]] || nr_die 'RPM runtime missing dnf or os-release'
+    image_id=$(sed -n 's/^ID=//p' "$dest/etc/os-release" | head -n1 | tr -d '"')
+    case "$NR_RPM_DISTRO:$image_id" in
+        almalinux9:almalinux|rocky9:rocky) ;;
+        *) nr_die "RPM runtime ID $image_id does not match $NR_RPM_DISTRO";;
+    esac
+    printf '%s  rpm-runtime.tar\n' "$NR_RPM_SHA" > "$NR_WORK/rpm-runtime.sha256"
+    nr_log "Embedded $NR_RPM_DISTRO DNF runtime (uncompressed; verify sufficient RAM)"
+}
+
 build_alpine() {
     local root="$NR_WORK/rootfs" kernel size total mib
     nr_require curl; nr_require tar; nr_require cpio; nr_require gzip; nr_require openssl; nr_require chroot
@@ -196,6 +227,9 @@ SSHCFG
     unset random
     sed -i "s|^root:[^:]*:|root:${passhash}:|" "$root/etc/shadow"
     chmod 600 "$root/etc/shadow"
+    if [[ -n $NR_RPM_RUNTIME || -n $NR_RPM_SHA || -n $NR_RPM_DISTRO ]]; then
+        stage_rpm_runtime "$root"
+    fi
     # Never bundle old host mounts, OS secrets, or the downloaded tarball.
     # cpio's newc format is supported by the Linux kernel initramfs unpacker.
     (cd "$root" && find . -print0 | cpio --null --quiet -o -H newc | gzip -1 > "$NR_BOOT/initramfs-rescue.gz")

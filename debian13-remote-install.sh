@@ -11,6 +11,12 @@
 # network-console and verify networking/storage before writing any disk changes.
 
 set -Eeuo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Shared check functions are also used by the new rescue/bootstrap CLI.
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/boot.sh
+source "$SCRIPT_DIR/lib/boot.sh"
 IFS=$'\n\t'
 umask 077
 
@@ -184,26 +190,7 @@ secure_boot_state() {
     printf 'unknown'
 }
 
-prefix_to_netmask() {
-    local p="$1" i bits octet out=""
-    [[ "$p" =~ ^[0-9]+$ ]] || die "Invalid IPv4 prefix: $p"
-    (( p >= 0 && p <= 32 )) || die "Invalid IPv4 prefix: $p"
-
-    bits="$p"
-    for i in 1 2 3 4; do
-        if (( bits >= 8 )); then
-            octet=255
-            bits=$((bits - 8))
-        elif (( bits <= 0 )); then
-            octet=0
-        else
-            octet=$((256 - (1 << (8 - bits))))
-            bits=0
-        fi
-        if [[ -z "$out" ]]; then out="$octet"; else out+=".$octet"; fi
-    done
-    printf '%s' "$out"
-}
+prefix_to_netmask() { nr_prefix_netmask "$1" || die "Invalid IPv4 prefix: $1"; }
 
 is_loopback_dns() {
     case "$1" in
@@ -359,7 +346,7 @@ check_environment() {
         die "Neither grub-reboot nor grub2-reboot found."
 
     local sb boot_mb
-    sb="$(secure_boot_state)"
+    sb="$(nr_boot_secureboot)"
     log "Firmware: $([[ -d /sys/firmware/efi ]] && echo UEFI || echo BIOS), Secure Boot: $sb"
     if [[ "$sb" == "enabled" && "$ALLOW_SECURE_BOOT" -ne 1 ]]; then
         die "Secure Boot is enabled. Refusing by default because the current shim/GRUB trust chain may reject the Debian installer kernel. Re-run with --allow-secure-boot only if you have verified that trust path."
@@ -394,7 +381,7 @@ snapshot_system() {
 
     {
         printf 'firmware=%s\n' "$([[ -d /sys/firmware/efi ]] && echo UEFI || echo BIOS)"
-        printf 'secure_boot=%s\n' "$(secure_boot_state)"
+        printf 'secure_boot=%s\n' "$(nr_boot_secureboot)"
         printf 'default_interface=%s\n' "$IFACE"
         printf 'default_interface_mac=%s\n' "$(cat "/sys/class/net/$IFACE/address" 2>/dev/null || true)"
     } > "$BACKUP_DIR/summary.txt"
@@ -719,7 +706,7 @@ cmd_prepare() {
 cmd_status() {
     need_root
     local envcmd grub_cfg="" next="" sb
-    sb="$(secure_boot_state)"
+    sb="$(nr_boot_secureboot)"
 
     printf 'Script version:          %s\n' "$VERSION"
     printf 'Firmware:                %s\n' "$([[ -d /sys/firmware/efi ]] && echo UEFI || echo BIOS)"
@@ -759,7 +746,7 @@ cmd_arm() {
     need_root
     load_state
     [[ -r "$BOOT_DIR/linux" && -r "$BOOT_DIR/initrd-remote.gz" ]] || die "Installer boot files missing. Run prepare again."
-    [[ "$(secure_boot_state)" != "enabled" || "$ALLOW_SECURE_BOOT" -eq 1 ]] || die "Secure Boot is enabled. Refusing to arm without --allow-secure-boot."
+    [[ "$(nr_boot_secureboot)" != "enabled" || "$ALLOW_SECURE_BOOT" -eq 1 ]] || die "Secure Boot is enabled. Refusing to arm without --allow-secure-boot."
 
     local grub_cfg reboot_cmd envcmd
     grub_cfg="${GRUB_CFG:-$(detect_grub_cfg)}"

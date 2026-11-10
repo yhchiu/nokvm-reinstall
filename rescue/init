@@ -15,8 +15,14 @@ mount -t devpts devpts /dev/pts || :
 mount -t tmpfs -o mode=1777 tmpfs /dev/shm || :
 [ -x /sbin/mdev ] && /sbin/mdev -s || :
 [ -x /sbin/depmod ] && /sbin/depmod -a || :
+# Explicit drivers cover QEMU (e1000, virtio) and common bare-metal NICs
+# before the PCI alias pass below. igb is the 82576 driver used on the lab host.
+[ -x /sbin/modprobe ] && /sbin/modprobe virtio_pci 2>/dev/null || :
 [ -x /sbin/modprobe ] && /sbin/modprobe virtio_net 2>/dev/null || :
+[ -x /sbin/modprobe ] && /sbin/modprobe virtio_blk 2>/dev/null || :
+[ -x /sbin/modprobe ] && /sbin/modprobe e1000 2>/dev/null || :
 [ -x /sbin/modprobe ] && /sbin/modprobe e1000e 2>/dev/null || :
+[ -x /sbin/modprobe ] && /sbin/modprobe igb 2>/dev/null || :
 [ -x /sbin/modprobe ] && /sbin/modprobe nvme 2>/dev/null || :
 [ -x /sbin/modprobe ] && /sbin/modprobe ahci 2>/dev/null || :
 

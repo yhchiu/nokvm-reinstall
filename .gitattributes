@@ -3,3 +3,10 @@
 Makefile text eol=lf
 *.py text eol=lf
 *.yml text eol=lf
+*.c text eol=lf
+.gitattributes text eol=lf
+bin/nokvm-reinstall text eol=lf
+rescue/init text eol=lf
+rescue/network text eol=lf
+rescue/dhcp-hook text eol=lf
+rescue/verify text eol=lf

@@ -73,6 +73,49 @@ nr_sha256() {
     actual=$(sha256sum "$file" | awk '{print $1}')
     [[ $actual == "$sum" ]] || nr_die "SHA256 mismatch: $file"
 }
+# apk-tools 3 applies setuid/setgid modes with fchmodat2 (Linux 6.6+).
+# On older kernels that syscall returns ENOSYS and apk exits with one error
+# per file, even though the files themselves were extracted. Accept that
+# exact case only; any other warning or a mismatched count still fails.
+nr_apk_transaction_ok() {
+    local rc=$1 log=$2 preserve warnings other
+    [[ $rc -eq 0 ]] && return 0
+    [[ -f $log ]] || return 1
+    preserve=$(grep -c 'failed to preserve .*: permission$' "$log" || true)
+    warnings=$(grep -c '^WARNING:' "$log" || true)
+    other=$(grep -E 'ERROR:|unable to select packages|UNTRUSTED' "$log" || true)
+    [[ -n $preserve && $rc -eq $preserve && $warnings -eq $preserve && -z $other ]]
+}
+# Restore special modes from Alpine's installed DB when fchmodat2 was unavailable.
+# A special-mode path must be a regular file. Symlinks are refused so chmod
+# cannot follow them into a different file.
+nr_apk_restore_special_modes() {
+    local root=$1
+    local db=$root/lib/apk/db/installed
+    local line dir= name= mode= path= actual restored=0
+    [[ -f $db ]] || nr_die 'apk installed database missing'
+    while IFS= read -r line || [[ -n $line ]]; do
+        case $line in
+            C:*) name=;;
+            F:*) dir=${line#F:};;
+            R:*) name=${line#R:};;
+            a:*)
+                [[ -n $name ]] || continue
+                mode=${line##*:}
+                path=$root/$dir/$name
+                name=
+                # 4-digit modes carry setuid, setgid, or the sticky bit.
+                [[ $mode =~ ^[1-7][0-7][0-7][0-7]$ ]] || continue
+                [[ -e $path && ! -L $path ]] || nr_die "Missing extracted file for mode restore: $path"
+                chmod "$mode" "$path" || nr_die "Cannot restore mode $mode on $path"
+                actual=$(stat -c '%a' "$path")
+                [[ $actual == $mode ]] || nr_die "Mode $mode did not stick on $path (got $actual)"
+                restored=$((restored + 1))
+                ;;
+        esac
+    done < "$db"
+    printf '%s\n' "$restored"
+}
 nr_abs_existing_dir() {
     [[ -d $1 && $1 == /* && ! -L $1 ]] || nr_die "Expected absolute existing non-symlink directory: $1"
     readlink -f -- "$1"

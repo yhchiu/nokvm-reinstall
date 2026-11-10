@@ -177,14 +177,32 @@ build_alpine() {
     install -m 644 /etc/resolv.conf "$root/etc/resolv.conf"
     printf '%s\n' "${NR_SOURCE}/${NR_BRANCH}/main" "${NR_SOURCE}/${NR_BRANCH}/community" > "$root/etc/apk/repositories"
     # Alpine's apk verifies repository APKINDEX and package signatures with its trusted keys.
+    # linux-firmware-none satisfies linux-lts' virtual firmware dependency without
+    # packing every firmware blob into the initramfs. e1000, igb, and virtio do
+    # not need those blobs; a NIC that does will fail the later boot test.
+    local apk_log=$NR_WORK/apk-add.log apk_rc
+    set +e
     chroot "$root" /sbin/apk --no-cache add \
-        alpine-base linux-lts openssh iproute2 kmod util-linux \
+        alpine-base linux-firmware-none linux-lts openssh iproute2 kmod util-linux \
         e2fsprogs dosfstools parted gptfdisk lvm2 mdadm \
         debootstrap coreutils curl ca-certificates bash tar gzip xz \
-        efibootmgr
+        efibootmgr openssl >"$apk_log" 2>&1
+    apk_rc=$?
+    set -e
+    if ! nr_apk_transaction_ok "$apk_rc" "$apk_log"; then
+        cat "$apk_log" >&2
+        nr_die 'Alpine package installation failed'
+    fi
+    if [[ $apk_rc -ne 0 ]]; then
+        nr_warn 'apk could not apply special file modes (fchmodat2 needs Linux 6.6+); restoring them with chmod'
+        nr_log "Restored $(nr_apk_restore_special_modes "$root") special file modes"
+    fi
     kernel="$root/boot/vmlinuz-lts"
     [[ -s $kernel && -d "$root/lib/modules" ]] || nr_die 'Alpine kernel and modules were not installed'
     install -m 600 "$kernel" "$NR_BOOT/vmlinuz-lts"
+    # Alpine's mkinitfs trigger writes a second initramfs under /boot, and the
+    # kernel image is already loaded separately. Leave them out of our archive.
+    rm -f "$root"/boot/initramfs-* "$root"/boot/System.map-* "$root"/boot/config-* "$root"/boot/vmlinuz-*
     # Move all workspace-only package caches out of bootable image.
     rm -rf "$root/var/cache/apk"/*
     mkdir -p "$root/usr/local/sbin" "$root/root/.ssh" "$root/etc/nokvm-rescue" "$root/etc/ssh" "$root/run" "$root/tmp"

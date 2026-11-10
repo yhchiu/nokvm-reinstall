@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Multiplex host preparation and RAM rescue target adapters.
+set -Eeuo pipefail
+BASE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ -f "$BASE/lib/common.sh" ]]; then
+    ROOT=$BASE
+elif [[ -f /usr/local/lib/nokvm/lib/common.sh ]]; then
+    ROOT=/usr/local/lib/nokvm
+else
+    echo 'Cannot find nokvm runtime files' >&2; exit 1
+fi
+usage() {
+    cat <<'HELP'
+nokvm-reinstall rescue check|prepare|status|arm|disarm|cleanup [options]
+nokvm-reinstall target list|plan|bootstrap|finalize|verify [options]
+nokvm-reinstall proxmox check|prepare-kernel|install|verify|bridge-plan [options]
+nokvm-reinstall entry kexec check|load|execute|unload [options]
+nokvm-reinstall entry takeover check|simulate [options]
+
+The existing debian13-remote-install.sh CLI is retained unchanged.
+All disk changes require interactive typed confirmation. No automatic reboot.
+HELP
+}
+category=${1:-help}; shift || :
+case "$category" in
+    rescue)
+        [[ $ROOT == "$BASE" ]] || { echo 'Rescue builder is host-only' >&2; exit 2; }
+        exec "$ROOT/rescue/build.sh" "$@";;
+    target)
+        if [[ $ROOT == "$BASE" ]]; then exec "$ROOT/targets/installer.sh" "$@"
+        else exec "$ROOT/targets/installer.sh" "$@"; fi;;
+    proxmox)
+        [[ $ROOT == "$BASE" ]] || { echo 'Proxmox adapter must run from installed Debian, not RAM rescue' >&2; exit 2; }
+        exec "$ROOT/targets/proxmox.sh" "$@";;
+    entry)
+        [[ $ROOT == "$BASE" ]] || { echo 'Entry methods run on existing Linux host' >&2; exit 2; }
+        method=${1:-}; shift || :
+        case "$method" in
+            kexec) exec "$ROOT/entry/kexec.sh" "$@";;
+            takeover) exec "$ROOT/entry/takeover-poc.sh" "$@";;
+            *) usage; exit 2;;
+        esac;;
+    help|-h|--help) usage;;
+    *) usage; exit 2;;
+esac

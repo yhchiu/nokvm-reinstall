@@ -154,8 +154,8 @@ build_alpine() {
     install -m 755 "$HERE/rescue/dhcp-hook" "$root/usr/local/sbin/nokvm-dhcp-hook"
     install -m 755 "$HERE/rescue/verify" "$root/usr/local/sbin/nokvm-rescue"
     install -m 755 "$HERE/bin/nokvm-reinstall" "$root/usr/local/sbin/nokvm-reinstall"
-    mkdir -p "$root/usr/local/lib/nokvm" "$root/usr/local/lib/nokvm/targets"
-    cp -a "$HERE/lib/"*.sh "$root/usr/local/lib/nokvm/"
+    mkdir -p "$root/usr/local/lib/nokvm/lib" "$root/usr/local/lib/nokvm/targets"
+    cp -a "$HERE/lib/"*.sh "$root/usr/local/lib/nokvm/lib/"
     cp -a "$HERE/targets/"*.sh "$root/usr/local/lib/nokvm/targets/"
     printf '%s\n' "NR_NETWORK='$NR_MODE'" "NR_MAC='$NR_MAC'" \
         "NR_ADDRESS='$NR_ADDRESS'" "NR_GATEWAY='$NR_GATEWAY'" "NR_DNS='$NR_DNS'" \

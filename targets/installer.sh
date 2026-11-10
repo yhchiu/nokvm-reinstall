@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Target adapters operate on a user-mounted filesystem in the RAM rescue.
+# They NEVER format/partition. BIOS/EFI bootloader installation requires a second gate.
+set -Eeuo pipefail
+IFS=$'\n\t'
+umask 077
+BASE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ ! -e "$BASE/lib/common.sh" ]]; then BASE=/usr/local/lib/nokvm; fi
+# shellcheck source=../lib/common.sh
+source "$BASE/lib/common.sh"
+
+cmd=${1:-help}; shift || :
+DISTRO= ROOT_DIR= DISK= HOSTNAME= MODE=dhcp IFACE= ADDRESS= GATEWAY= DNS= SSH_KEY= EFI=0
+while (($#)); do
+    case "$1" in
+        --distro) DISTRO=${2:?}; shift 2;;
+        --root) ROOT_DIR=${2:?}; shift 2;;
+        --disk) DISK=${2:?}; shift 2;;
+        --hostname) HOSTNAME=${2:?}; shift 2;;
+        --ssh-key) SSH_KEY=${2:?}; shift 2;;
+        --network) MODE=${2:?}; shift 2;;
+        --interface) IFACE=${2:?}; shift 2;;
+        --address) ADDRESS=${2:?}; shift 2;;
+        --gateway) GATEWAY=${2:?}; shift 2;;
+        --dns) DNS=${2:?}; shift 2;;
+        --efi) EFI=1; shift;;
+        -h|--help) cmd=help; shift;;
+        *) nr_die "Unknown option: $1";;
+    esac
+ done
+
+release_for() {
+    case "$1" in
+        debian13) printf 'trixie https://deb.debian.org/debian linux-image-amd64\n';;
+        ubuntu2404) printf 'noble https://archive.ubuntu.com/ubuntu linux-generic\n';;
+        almalinux9) printf '9 - -\n';;
+        rocky9) printf '9 - -\n';;
+        *) nr_die "Unsupported target: $1";;
+    esac
+}
+
+usage() {
+    cat <<'HELP'
+Usage:
+  nokvm-reinstall target list
+  nokvm-reinstall target plan --distro debian13|ubuntu2404|almalinux9|rocky9
+  nokvm-reinstall target bootstrap --distro debian13|ubuntu2404 --root /mnt/target \
+      --hostname host.example --ssh-key /root/your.pub --interface eno1 \
+      [--network dhcp|static --address IP/CIDR --gateway IP --dns IP]
+  nokvm-reinstall target finalize --distro debian13|ubuntu2404 --root /mnt/target \
+      --disk /dev/sda [--efi]
+  nokvm-reinstall target verify --root /mnt/target
+
+Disk partitioning and filesystem mounting are manual. `bootstrap` writes the
+mounted target FS; `finalize` installs GRUB on the explicit disk. Both require
+typed confirmation, with no --yes bypass. Do not call finalize until verified.
+
+AlmaLinux/Rocky adapters provide plans only, pending an RPM-capable rescue
+installer and real hardware validation. They are NOT advertised bootable.
+HELP
+}
+
+validate_target() {
+    nr_root
+    [[ -n $ROOT_DIR ]] || nr_die '--root is required'
+    ROOT_DIR=$(nr_abs_existing_dir "$ROOT_DIR")
+    [[ $ROOT_DIR != / && $ROOT_DIR != /boot && $ROOT_DIR != /root ]] || nr_die 'Target path is unsafe'
+    local source fstype
+    source=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE)
+    fstype=$(findmnt -rn -M "$ROOT_DIR" -o FSTYPE)
+    [[ -n $source && $source == /dev/* && $fstype == ext4 ]] || nr_die 'Target must be a mounted block filesystem'
+    [[ ! -L $ROOT_DIR/etc ]] || nr_die 'Target /etc symlink is unsafe'
+    nr_require blkid; nr_require findmnt; nr_require lsblk
+}
+
+validate_options() {
+    [[ $HOSTNAME =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]] || nr_die 'Invalid hostname'
+    nr_safe_iface "$IFACE" || nr_die 'Invalid target interface'
+    case "$MODE" in
+        dhcp) ;;
+        static)
+            nr_cidr "$ADDRESS" || nr_die 'Invalid IPv4 CIDR'
+            nr_ipv4 "$GATEWAY" || nr_die 'Invalid gateway'
+            nr_ipv4 "$DNS" || nr_die 'Invalid DNS';;
+        *) nr_die 'Unsupported network mode';;
+    esac
+    [[ -f $SSH_KEY && ! -L $SSH_KEY ]] || nr_die '--ssh-key must reference a public key file'
+    [[ $(wc -l < "$SSH_KEY") -eq 1 ]] || nr_die 'Exactly one public key required'
+    ssh-keygen -lf "$SSH_KEY" >/dev/null || nr_die 'Invalid SSH public key'
+}
+
+prepare_target_mounts() {
+    local dir=$1
+    mkdir -p "$dir"/{proc,sys,dev,run,dev/pts}
+    mount --bind /dev "$dir/dev"
+    mount --bind /dev/pts "$dir/dev/pts"
+    mount -t proc proc "$dir/proc"
+    mount --bind /sys "$dir/sys"
+    mount --bind /run "$dir/run"
+}
+cleanup_target_mounts() {
+    local dir=$1 path
+    for path in run sys proc dev/pts dev; do
+        if mountpoint -q "$dir/$path"; then umount "$dir/$path" || nr_warn "Could not unmount $dir/$path"; fi
+    done
+}
+
+set_network() {
+    local dir=$1
+    mkdir -p "$dir/etc/network"
+    {
+        printf 'auto lo\niface lo inet loopback\n\n'
+        printf 'auto %s\n' "$IFACE"
+        if [[ $MODE == dhcp ]]; then
+            printf 'iface %s inet dhcp\n' "$IFACE"
+        else
+            printf 'iface %s inet static\n' "$IFACE"
+            printf '    address %s\n' "$ADDRESS"
+            printf '    gateway %s\n' "$GATEWAY"
+        fi
+    } > "$dir/etc/network/interfaces"
+    if [[ $MODE == static ]]; then
+        printf 'nameserver %s\n' "$DNS" > "$dir/etc/resolv.conf"
+    fi
+}
+
+bootstrap() {
+    validate_target
+    local release mirror kernel source
+    case "$DISTRO" in debian13|ubuntu2404) ;; *) nr_die 'Only Debian 13 and Ubuntu 24.04 bootstraps are executable';; esac
+    validate_options
+    nr_require debootstrap; nr_require chroot; nr_require mount; nr_require umount; nr_require ssh-keygen
+    IFS=' ' read -r release mirror kernel <<< "$(release_for "$DISTRO")"
+    source=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE)
+    [[ ! -f $ROOT_DIR/etc/os-release ]] || nr_die 'Target already contains an OS; refuse to overwrite'
+    nr_confirm "BOOTSTRAP $DISTRO $source" || nr_die 'Confirmation declined'
+    nr_log "Bootstrapping $DISTRO on $source (no partitioning/formatting)"
+    debootstrap --arch amd64 --variant=minbase "$release" "$ROOT_DIR" "$mirror"
+    prepare_target_mounts "$ROOT_DIR"
+    trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
+    cp /etc/resolv.conf "$ROOT_DIR/etc/resolv.conf"
+    chroot "$ROOT_DIR" /usr/bin/apt-get update
+    DEBIAN_FRONTEND=noninteractive chroot "$ROOT_DIR" /usr/bin/apt-get install -y \
+        "$kernel" initramfs-tools openssh-server ifupdown systemd-sysv ca-certificates sudo \
+        grub-common
+    set_network "$ROOT_DIR"
+    printf '%s\n' "$HOSTNAME" > "$ROOT_DIR/etc/hostname"
+    printf '127.0.0.1 localhost\n127.0.1.1 %s\n' "$HOSTNAME" > "$ROOT_DIR/etc/hosts"
+    local uuid
+    uuid=$(blkid -s UUID -o value "$source")
+    [[ -n $uuid ]] || nr_die 'Target root filesystem UUID unavailable'
+    printf 'UUID=%s / ext4 defaults 0 1\n' "$uuid" > "$ROOT_DIR/etc/fstab"
+    # Set a random, non-empty root password that is NOT recorded or displayed;
+    # SSH will only allow public keys. This avoids a locked-account SSH refusal.
+    local secret
+    secret=$(openssl rand -hex 32)
+    printf 'root:%s\n' "$secret" | chroot "$ROOT_DIR" /usr/sbin/chpasswd
+    unset secret
+    install -d -m 700 "$ROOT_DIR/root/.ssh" "$ROOT_DIR/etc/ssh/sshd_config.d"
+    install -m 600 "$SSH_KEY" "$ROOT_DIR/root/.ssh/authorized_keys"
+    cat > "$ROOT_DIR/etc/ssh/sshd_config.d/99-nokvm.conf" <<'SSHCONF'
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+SSHCONF
+    chroot "$ROOT_DIR" /usr/sbin/sshd -t
+    printf '%s\n' "$DISTRO" > "$ROOT_DIR/root/nokvm-target"
+    trap - EXIT
+    cleanup_target_mounts "$ROOT_DIR"
+    nr_log 'Bootstrap complete. NO GRUB installed. Verify and run target finalize with explicit disk.'
+}
+
+finalize() {
+    validate_target
+    [[ $DISTRO == debian13 || $DISTRO == ubuntu2404 ]] || nr_die 'Unsupported distro for finalize'
+    [[ -f $ROOT_DIR/root/nokvm-target ]] && [[ $(cat "$ROOT_DIR/root/nokvm-target") == "$DISTRO" ]] || nr_die 'Missing bootstrap target marker'
+    [[ $DISK == /dev/* && -b $DISK ]] || nr_die 'Use --disk /dev/<whole-disk> (block device)'
+    local rootdev pk actual
+    rootdev=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE)
+    pk=$(lsblk -no PKNAME "$rootdev" | head -n1)
+    actual=${rootdev#/dev/}
+    [[ -n $pk && /dev/$pk == "$DISK" ]] || nr_die "Target root $rootdev does not belong directly to $DISK"
+    if (( EFI == 1 )); then
+        mountpoint -q "$ROOT_DIR/boot/efi" || nr_die 'EFI requested, but target ESP is not mounted at /boot/efi'
+    fi
+    if (( EFI == 1 )); then
+        [[ -d /sys/firmware/efi ]] || nr_die 'Cannot install EFI bootloader when rescue was booted in BIOS mode'
+        local espdev espuuid
+        espdev=$(findmnt -rn -M "$ROOT_DIR/boot/efi" -o SOURCE)
+        espuuid=$(blkid -s UUID -o value "$espdev")
+        [[ -n $espuuid ]] || nr_die 'Missing ESP UUID'
+        printf 'UUID=%s /boot/efi vfat umask=0077 0 1\n' "$espuuid" >> "$ROOT_DIR/etc/fstab"
+    fi
+    nr_confirm "INSTALL-GRUB $DISK" || nr_die 'Confirmation declined'
+    prepare_target_mounts "$ROOT_DIR"
+    trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
+    if (( EFI == 1 )); then
+        chroot "$ROOT_DIR" apt-get install -y grub-efi-amd64 efibootmgr
+        chroot "$ROOT_DIR" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=nokvm
+    else
+        chroot "$ROOT_DIR" apt-get install -y grub-pc
+        chroot "$ROOT_DIR" grub-install --target=i386-pc "$DISK"
+    fi
+    chroot "$ROOT_DIR" update-initramfs -u -k all
+    chroot "$ROOT_DIR" update-grub
+    trap - EXIT
+    cleanup_target_mounts "$ROOT_DIR"
+    nr_log 'GRUB installed. Final reboot is still a manual decision.'
+}
+
+verify() {
+    validate_target
+    printf 'OS: '; grep '^PRETTY_NAME=' "$ROOT_DIR/etc/os-release" || :
+    printf 'Root partition: '; findmnt -rn -M "$ROOT_DIR" -o SOURCE
+    printf 'Kernel files:\n'; ls -l "$ROOT_DIR"/boot/vmlinuz* 2>/dev/null || :
+    printf 'Initramfs files:\n'; ls -l "$ROOT_DIR"/boot/initrd.img* 2>/dev/null || :
+    printf 'Network:\n'; cat "$ROOT_DIR/etc/network/interfaces" 2>/dev/null || :
+    printf 'Authorized keys: '; [[ -s $ROOT_DIR/root/.ssh/authorized_keys ]] && echo present || echo MISSING
+    printf 'GRUB config: '; [[ -s $ROOT_DIR/boot/grub/grub.cfg ]] && echo present || echo MISSING
+}
+
+case "$cmd" in
+    list) printf '%s\n' debian13 ubuntu2404 almalinux9 rocky9;;
+    plan)
+        release_for "$DISTRO" >/dev/null
+        case "$DISTRO" in
+            debian13|ubuntu2404)
+                printf '%s\n' "Target: $DISTRO" 'Backend: debootstrap onto a manually mounted ext4 partition' \
+                    'Steps: bootstrap -> verify -> finalize GRUB -> verify -> manual reboot' \
+                    'Network: DHCP or simple static IPv4; key-only SSH' \
+                    'NOT covered: disk partitioning, ESP creation, RAID/LVM, Secure Boot, full system acceptance tests';;
+            *) printf '%s\n' "Target: $DISTRO" 'Backend: documentation/plan only (RPM installroot not yet validated inside Alpine rescue)' \
+                    'Use a distribution-native Anaconda installer or a separately tested signed OS image.';;
+        esac;;
+    bootstrap) bootstrap;;
+    finalize) finalize;;
+    verify) verify;;
+    help|-h|--help) usage;;
+    *) usage; exit 2;;
+esac

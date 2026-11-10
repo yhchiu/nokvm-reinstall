@@ -80,8 +80,92 @@ sudo ./bin/nokvm-reinstall entry kexec unload
 
 sudo ./bin/nokvm-reinstall entry takeover check
 sudo ./bin/nokvm-reinstall entry takeover simulate
-# Never runs a live PID1 takeover.
+# Isolated simulator is the safe default; live backend requires separate,
+# explicitly acknowledged research-only commands (see below).
 ```
 
-No `takeover execute` command exists. The simulation runs only inside private
-Linux namespaces.
+The sandbox simulation runs inside private Linux namespaces. A separate
+`live-prepare` / `live-execute` backend exists only for disposable OOB-equipped
+VMs and is NOT a portable substitute for native installers.
+
+## Experimental multi-distro extension
+
+A separately pinned DNF runtime is required for RPM targets. First verify the
+publisher and digest of an official `almalinux:9` or `rockylinux:9` OCI image,
+then export without starting the container:
+
+```bash
+./tools/build-rpm-runtime.sh \
+  --distro almalinux9 \
+  --image 'quay.io/almalinuxorg/almalinux:9@sha256:<VERIFIED-64-HEX-DIGEST>' \
+  --output /root/almalinux9-runtime.tar
+# Save the SHA256 printed by the builder.
+
+./bin/nokvm-reinstall rescue prepare --ssh-key /root/operator.pub \
+  --network dhcp --rpm-runtime /root/almalinux9-runtime.tar \
+  --rpm-runtime-sha256 '<EXPORTED-TAR-SHA256>' \
+  --rpm-runtime-distro almalinux9
+```
+
+The Alpine RAM image must be built before rebooting the host. After entering
+Rescue and mounting a manually created ext4 partition at `/mnt/target`:
+
+```bash
+nokvm-reinstall target plan --distro almalinux9
+nokvm-reinstall target bootstrap --distro almalinux9 \
+  --root /mnt/target --hostname node.example \
+  --ssh-key /root/.ssh/authorized_keys --interface eth0 --network dhcp
+nokvm-reinstall target verify --root /mnt/target
+nokvm-reinstall target finalize --distro almalinux9 \
+  --root /mnt/target --disk /dev/vda
+```
+
+Every bootstrap/finalize step needs a typed confirmation. `/dev/vda` is a VM
+**example**, not a safe assumption on a real host. EFI requires a previously
+created FAT ESP mounted at `/mnt/target/boot/efi` and `--efi`.
+
+## Proxmox guarded bridge switch (Debian 13 after Proxmox conversion)
+
+```bash
+./bin/nokvm-reinstall proxmox bridge-plan \
+  --interface eno1 --address 192.0.2.10/24 --gateway 192.0.2.1
+# Inspect /var/lib/nokvm-reinstall/proxmox/interfaces.proposed
+./bin/nokvm-reinstall proxmox bridge-apply --timeout 180
+# Log in again from a NEW SSH connection
+./bin/nokvm-reinstall proxmox bridge-confirm
+# If needed: ./bin/nokvm-reinstall proxmox bridge-rollback
+```
+
+A rollback service is scheduled **before** modifying the network. It cannot
+recover from a broken bootloader, operating system or physical network.
+Complex interface definitions or off-link gateways are not auto-supported.
+
+## Real-QEMU acceptance tests (optional, never attached to host disks)
+
+After preparing a DHCP-mode RAM rescue on a disposable test host:
+
+```bash
+tests/qemu-rescue-ssh.sh /path/to/private_ssh_key
+NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK \
+  tests/qemu-install-e2e.sh debian13 /path/to/private_ssh_key
+```
+
+The full E2E script generates a **new temporary** qcow2, formats only the
+guest's `/dev/vda`, and attempts SSH into the newly installed OS. Run it
+individually for each supported target before trusting its install adapter.
+
+## Live takeover — DANGEROUS, unsupported on production
+
+```bash
+./bin/nokvm-reinstall entry takeover live-check
+./bin/nokvm-reinstall entry takeover live-prepare --oob-confirmed
+# Connect from an independent SSH session to TCP/2222 and run:
+# touch /ssh-confirmed
+NOKVM_ENABLE_LIVE_TAKEOVER=I_ACCEPT_UNRECOVERABLE_PID1_FAILURE \
+  ./bin/nokvm-reinstall entry takeover live-execute \
+  --experimental-live --oob-confirmed
+```
+
+The final command can permanently disconnect you, fail to re-exec systemd, or
+panic. **Only on a disposable VM with independently verified out-of-band
+recovery**, never as the default entry method.

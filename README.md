@@ -1,32 +1,41 @@
 # nokvm-reinstall
 
-**Experimental remote Linux reinstallation toolkit without KVM/IPMI.**
+> **Development status (2026-11-10):** The original Debian 13 Installer path
+> is preserved. An **experimental** universal RAM rescue, Debian/Ubuntu and
+> Alma/Rocky target adapters, Proxmox bridge rollback, kexec, and a highly
+> dangerous live-takeover research backend have been added. None of the new
+> full-reinstall paths has passed QEMU first-boot acceptance in this build
+> environment. See [Implementation status](docs/IMPLEMENTATION.md) and
+> [test report](docs/TEST_REPORT.md) before using anything on a real host.
 
-The original `debian13-remote-install.sh` manual Debian Installer workflow is
-preserved. A new extensible experimental pathway adds an offline Alpine RAM
-rescue, target adapters, an opt-in kexec loader, and an isolated takeover PoC.
+## Multi-distro extension (experimental)
 
-> **Not production-ready:** The Alpine rescue and target installation routes
-> have not passed QEMU/physical boot testing. Do **not** use them to wipe an
-> important remote server without independent hardware acceptance testing.
+```text
+Existing Linux -> GRUB one-shot -> Alpine RAM Rescue + SSH
+                                   |-- Debian 13 / Ubuntu 24.04 (debootstrap)
+                                   |-- AlmaLinux 9 / Rocky Linux 9 (pinned DNF runtime)
+                                   `-- Proxmox VE 9 (install onto booted Debian 13)
+```
 
-## New CLI
+The existing `debian13-remote-install.sh` remains supported as a standalone
+path. New functionality is exposed through `bin/nokvm-reinstall`:
 
 ```bash
 make check
 ./bin/nokvm-reinstall --help
 ./bin/nokvm-reinstall target list
-./bin/nokvm-reinstall rescue check
+./bin/nokvm-reinstall target plan --distro rocky9
+./bin/nokvm-reinstall entry takeover --help
 ```
 
-Read [experimental usage](docs/USAGE.md),
-[implementation status / unresolved gaps](docs/IMPLEMENTATION.md), and
-[local test report](docs/TEST_REPORT.md) before use.
+For commands, system requirements, SHA-pinned RPM runtime staging, safe
+Proxmox bridge switching and optional QEMU VM tests, see
+[extended usage](docs/USAGE.md).
 
-**Status by phase:** shared safety checks (1), Alpine RAM image builder (2),
-RAM network/SSH diagnostics (3), Debian/Ubuntu bootstraps plus Alma/Rocky
-planning adapters (4 — partial), staged Proxmox conversion (5), guarded kexec
-(6), isolated takeover PoC only (7 — no live PID 1 takeover).
+**Do not use the experimental entry methods or RPM/Proxmox conversion for a
+production remote server without a separately validated recovery console.**
+
+---
 
 ## Original Debian 13 workflow
 

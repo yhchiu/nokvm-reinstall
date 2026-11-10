@@ -1,88 +1,128 @@
-# Implementation status and risk register
+# Architecture, status, and release safety (2026-11-10)
 
-This is an **experimental engineering prototype**, not a tested bare-metal
-reimager. The uploaded Debian 13 script and its manual-installer safety model
-have been kept. This document distinguishes implemented software from hardware
-acceptance tests and features still needing work.
+**Engineering implementation does not imply that a remote reinstall has been
+validated on a real machine.** The new adapters, Proxmox rollback and takeover
+backend are still experimental. Never test their destructive or kernel/PID-1
+paths on a server without an independent OOB recovery method.
 
 ## Phase matrix
 
-| Phase | Implementation | Status | Not yet demonstrated |
-| --- | --- | --- | --- |
-| 1 | Shared `lib/{common,boot,network}.sh`, LF normalization, tests | Implemented | Real GRUB distributions and Secure Boot |
-| 2 | Alpine 3.24.4 offline rootfs builder with matching LTS kernel, modules, root-only SSH key, GRUB one-shot | Implemented, **unbooted** | Successful Alpine package assembly and boot on QEMU/physical host |
-| 3 | RAM `/init`, DHCP/static-by-MAC, read-only `nokvm-rescue`, no automatic disk writes | Implemented, **unbooted** | NIC firmware coverage and SSH session on each hardware model |
-| 4 | Debian 13 and Ubuntu 24.04 debootstrap/finalize, Alma/Rocky plan adapters | **Partial** | Debian/Ubuntu boot validation; RPM installer backend not implemented |
-| 5 | Proxmox VE 9 staged kernel/package conversion, pinned signing key, bridge **plan only** | Implemented, **unverified** | PVE boot and service validation; bridge safe apply/rollback |
-| 6 | kexec kernel check/load/unload/guarded execute | Implemented, **unverified** | Actual kexec transition and fallback testing |
-| 7 | takeover-style pivot_root PoC under private mount/PID namespace only | **Simulation only** | Real PID 1 takeover deliberately not implemented |
+| Phase | Delivered in code | Required acceptance before production |
+|---|---|---|
+| 1 | Reusable boot/network/security helpers; original Debian 13 installer retained | GRUB2 variants and storage layouts |
+| 2 | Offline Alpine RAM image builder, matching kernel/modules, SSH and optional verified RPM runtime | Build image, actual boot with UEFI/BIOS |
+| 3 | RAM init, DHCP/static by MAC, read-only diagnostics, key-only SSH | QEMU SSH, firmware, NIC compatibility |
+| 4 | Debian 13, Ubuntu 24.04 via debootstrap, AlmaLinux 9/Rocky 9 via staged DNF installroot; BIOS/EFI finalize | QEMU full reinstall and boot for EACH target; rpm GPG/bootstrap with current repos |
+| 5 | Proxmox VE 9 staged install + guarded `vmbr0` apply/confirm/rollback | PVE kernel boot, live network failure/injected reset, systemd boot timer |
+| 6 | kexec check/load/unload and double-confirmed execute | Real kernel transition and power-cycle fallback in VM |
+| 7 | Takeover sandbox plus **experimental** live systemd PID-1 reexec/pivot-root research backend | Multiple current systemd versions; success, recovery, memory/mount stress tests |
 
-"Implemented" is source code, **not** a success claim on real servers. Do not
-use this revision to erase a production disk without first testing its exact
-hardware, firmware and network topology in a lab.
+## Source-to-target separation
 
-## Architectural decisions
+- Entry methods (GRUB, kexec, experimental takeover) are independent of target.
+- GRUB one-shot RAM rescue is the recommended route; `kexec` and takeover have
+  no guaranteed recovery and are never the default.
+- RAM rescue starts SSH without network package downloads, and mounts **no
+  block devices** automatically.
+- Target bootstrap is enabled only after mounting an explicit ext4 block
+  partition, with typed confirmation; bootloader installation is a separate
+  confirmation on the whole disk. Partitioning/formatting remains manual.
+- Target networking pins the uplink name with a MAC-matched systemd `.link`.
+  Only one physical uplink, simple on-link IPv4, and DHCP are supported.
+- Private key authentication is required for rescue and target root SSH.
 
-- Separate *entry methods* (GRUB/kexec/takeover research) from the RAM rescue
-  and its target adapters.
-- Existing Debian 13 installer stays independent; GRUB one-shot is the
-  recommended/default boot hand-off mechanism.
-- The full Alpine rootfs, SSH daemon, matching kernel modules and signing-key
-  verified APK packages are staged **before reboot**. No network package
-  download is required to bring up SSH in RAM.
-- Alpine tarball integrity is currently verified against the **same-mirror
-  HTTPS SHA256SUMS**; this does **not** substitute for independent OpenPGP
-  signature verification/pinning of Alpine release signing keys.
-- No automatic partitions, formatting, or reboot. The target adapter explicitly
-  requires a mounted ext4 block filesystem. GRUB install requires a second
-  typed confirmation identifying the whole disk.
-- Key-only SSH with prebuilt host key; the saved fingerprint should be verified
-  from another machine before login to the RAM rescue.
-- Proxmox does not change host networking automatically. Moving the address to
-  `vmbr0` over SSH needs an independent, fail-safe rollback mechanism.
-- A PID 1 takeover on a real host is too hazardous for an unverified generic
-  script. The phase 7 prototype exists exclusively inside an `unshare` sandbox.
+## RPM installation adapter
 
-## Known constraints
+This is **not** `dnf` running against Alpine's musl user space. Instead:
 
-- Only x86_64, GRUB2, non-Secure-Boot default entry.
-- One physical NIC, DHCP or one IPv4+on-link gateway. No VLAN, bonding,
-  policy routing, `/32` off-subnet gateway, or IPv6-only uplink.
-- RPM distro adapters are plan-only. Alma/Rocky should currently use their
-  native verified installer workflows outside this rescue adapter.
-- Target root only ext4 on a direct partition; EFI requires an already mounted
-  ESP. No automatic target storage layout, LVM, RAID, ZFS, LUKS or swap.
-- `target finalize` installs GRUB and does **not** perform a real boot test.
-- Diskless Alpine with all kernel modules packed in initramfs can be large.
-  The current builder imposes conservative free space and RAM preconditions,
-  which do not guarantee success for every machine.
-- Kernel and firmware compatibility must be tested, especially for NICs.
-- The original boot files and host GRUB scripts are edited during `prepare`,
-  not the disk partitions. `arm` selects a single next boot only if supported.
+1. Obtain and independently verify an official AlmaLinux 9 or Rocky 9 OCI
+   image digest. `tools/build-rpm-runtime.sh` requires `@sha256:...` and uses
+   `podman/docker create+export` (not container startup) to produce a tar.
+2. Record the exported tar SHA256. A checksum identifies exact bytes; it is
+   **not** proof of upstream authenticity unless the OCI image digest and
+   publisher have been independently verified.
+3. Stage this tar via `rescue prepare --rpm-runtime ... --rpm-runtime-sha256
+   ... --rpm-runtime-distro almalinux9|rocky9`, creating a DNF runtime inside
+   the RAM initramfs. This substantially increases memory requirements.
+4. Within rescue, `target bootstrap --distro ...` binds only the manually
+   mounted target filesystem into the matching runtime, uses DNF's
+   `--installroot` and enforces package signature verification. Basic system,
+   kernel, SSH, NetworkManager, SELinux and network config are installed.
+5. Run `target finalize --distro ... --disk ...` after reviewing the target.
+   BIOS/UEFI bootloader setup is still a significant compatibility risk.
 
-## Local tests performed
+Alma/Rocky repository signature checking varies: DNF package GPG checks are
+mandatory; separate repo-metadata signatures may be disabled in official
+repositories. Do not use an image with a forged release key or unverified
+package sources. The first boot relabels SELinux using `.autorelabel`.
 
-On the development sandbox, run `make check`. This checks shell syntax and
-Python `unittest` tests for safety guards, validation, CLI choices, GRUB
-one-shot state manipulation via mocks, and read-only PID 1 source policy.
+## Proxmox VE 9 remote bridge transaction
 
-**Not performed in this sandbox:** Alpine/APK network build, EFI/BIOS GRUB
-entry acceptance test, QEMU boot, SSH session over real NIC, Debian/Ubuntu
-install onto test disk, Proxmox kernel reboot, kexec kernel transition, and
-sandbox pivot_root requiring CAP_SYS_ADMIN.
+`bridge-plan` writes `/var/lib/nokvm-reinstall/proxmox/interfaces.proposed`
+without applying it. `bridge-apply --timeout 180` requires a *simple, on-link,
+physical NIC* configuration and an SSH session. Before changes, it:
 
-## Hardware acceptance gate (must be done before production)
+1. Copies `/etc/network/interfaces` into protected state.
+2. Creates the `bridge.pending` marker.
+3. Installs a systemd rollback service with a **current-session
+   `OnActiveSec` timer**, confirms the timer is active, and separately
+   **enables** a boot-only `OnBootSec` timer for unexpected reboot recovery.
+   The boot timer must NOT be started during the current uptime because that
+   can fire immediately after its `OnBootSec` threshold has passed.
+4. Replaces the interfaces config atomically and executes `ifreload -a`.
+5. Requires `bridge-confirm` from a **different SSH TCP connection** and
+   verifies both IP on `vmbr0` and default route before disabling timers.
 
-1. Boot generated rescue in QEMU under BIOS and UEFI; check PID 1, sshd,
-   host-key fingerprint, and DNS/route. Test both DHCP and static-by-MAC.
-2. Reboot deliberately with network disconnected and verify one-shot GRUB
-   fallback when host has external power reset.
-3. On a disposable VM disk: partition manually, run Debian and Ubuntu target
-   bootstraps, finalize GRUB, reboot and prove SSH login.
-4. On a separate Debian test VM: run PVE staged install and reboot kernel,
-   review bridge candidate; validate manual rollback before any network reload.
-5. Test kexec `load`/`unload` first; only test `execute` on disposable systems
-   with true out-of-band power control.
-6. Test namespace-only takeover simulation on a disposable Linux VM. Do not
-   enable a real-PID-1 takeover until the mechanism is re-designed and tested
-   across current systemd versions and storage layouts.
+If unconfirmed, the persistent rollback service restores the old file and
+attempts `ifreload -a`. A broken kernel, bootloader, systemd, disk, firewall,
+network stack or power supply is **outside this rollback guarantee**.
+
+## Experimental takeover: NOT supported for production
+
+`entry takeover live-prepare --oob-confirmed` checks systemd PID 1 and memory,
+stages a full Alpine rootfs into tmpfs, compiles a *static* C helper, and
+starts a second SSH server on TCP 2222. After connecting to it, run `touch
+/ssh-confirmed` from that second SSH session to explicitly prove access.
+
+An unused staging tree can be removed before takeover with `entry takeover
+live-cleanup` (typed confirmation).
+
+`live-execute --experimental-live --oob-confirmed` additionally requires
+`NOKVM_ENABLE_LIVE_TAKEOVER=I_ACCEPT_UNRECOVERABLE_PID1_FAILURE`, two typed
+confirmations, and an existing RAM stage. It bind-mounts the helper onto
+systemd's executable path, calls `systemctl daemon-reexec`, and the helper
+*attempts* `pivot_root` into RAM before becoming PID 1. The technique depends
+on systemd implementation details and can fail or panic. Success is **not
+validated**. There is no live rollback to the old init.
+
+The prior `takeover simulate` remains a fully isolated mount/PID-namespace
+proof-of-concept and is the only recommended takeover test until VM evidence
+is available.
+
+## Test evidence and remaining work
+
+Run `make check`: shell syntax + static/dry-run safeguards + Python regression
+suite. Optional `tests/qemu-rescue-ssh.sh PRIVATE_KEY` boots actual prebuilt
+DHCP rescue into a diskless VM and SSHes using the saved host key. Optional
+`tests/qemu-install-e2e.sh DISTRO PRIVATE_KEY` constructs and attaches **a new
+12 GB ephemeral qcow2 disk only**, installs a selected target, then attempts
+first boot and SSH verification. It will not run without
+`NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK`.
+
+Both QEMU tests need a locally prepared rescue artifact and QEMU; the CI unit
+suite intentionally **does not** run installation/boot changes on hosted CI
+machines. At present the execution environment cannot download Alpine RPM
+OCI images or install QEMU, so **none of the distro install, Proxmox conversion,
+kexec, or live takeover paths has been end-to-end validated**.
+
+### Release gate
+
+Do not advertise the new code as production-ready until (at least):
+
+- CI lint with ShellCheck and unit tests; external review of all privileged code.
+- Pinned-supply-chain image build and reproducible hashes on a disposable host.
+- QEMU BIOS and UEFI rescue boot / IP / SSH authentication tests.
+- Full QEMU reinstall of each distro (including repo signatures + first boot).
+- Proxmox live bridge success, timeout rollback and reboot-during-pending test.
+- kexec and takeover VM failure injection with independent VM reset.
+- Physical NIC/kernel/storage compatibility matrix for actual target machines.

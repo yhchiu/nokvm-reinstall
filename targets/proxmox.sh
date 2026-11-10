@@ -115,6 +115,7 @@ bridge_plan() {
     nr_safe_iface "$iface" || nr_die 'Interface required'
     nr_cidr "$addr" || nr_die 'Static CIDR required'
     nr_ipv4 "$gw" || nr_die 'Gateway required'
+    nr_gateway_onlink "$addr" "$gw" || nr_die 'Only an on-link gateway is supported for automatic bridge migration'
     [[ -d /sys/class/net/$iface ]] || nr_die 'Physical interface does not exist'
     local out=${STATE}/interfaces.proposed
     mkdir -p "$STATE"
@@ -138,6 +139,7 @@ EOF_NETWORK
 }
 
 BRIDGE_TIMER=/etc/systemd/system/nokvm-bridge-rollback.timer
+BRIDGE_BOOT_TIMER=/etc/systemd/system/nokvm-bridge-rollback-boot.timer
 BRIDGE_SERVICE=/etc/systemd/system/nokvm-bridge-rollback.service
 BRIDGE_BACKEND=/usr/local/sbin/nokvm-bridge-rollback
 BRIDGE_CONF=/etc/network/interfaces
@@ -185,6 +187,8 @@ bridge_check_current() {
 bridge_install_guard() {
     local timeout=$1
     install -m 755 "$BASE/targets/proxmox-bridge-rollback.sh" "$BRIDGE_BACKEND"
+    install -d -m 755 /usr/local/lib/nokvm
+    install -m 644 "$BASE/lib/bridge.sh" /usr/local/lib/nokvm/bridge.sh
     cat > "$BRIDGE_SERVICE" <<'SERVICE'
 [Unit]
 Description=Restore network after unconfirmed nokvm Proxmox bridge change
@@ -201,14 +205,29 @@ Description=Safety rollback timer for nokvm Proxmox bridge
 
 [Timer]
 OnActiveSec=${timeout}s
-OnBootSec=60s
 Unit=nokvm-bridge-rollback.service
 
 [Install]
 WantedBy=timers.target
 TIMER
+    # A separate boot timer is ENABLED (not started) now. Starting an
+    # OnBootSec timer late in an already running system would fire immediately.
+    # It is intended to run only after a reboot during a pending transaction.
+    cat > "$BRIDGE_BOOT_TIMER" <<'BOOTTIMER'
+[Unit]
+Description=Restore unconfirmed nokvm bridge after an unexpected reboot
+
+[Timer]
+OnBootSec=60s
+Unit=nokvm-bridge-rollback.service
+
+[Install]
+WantedBy=timers.target
+BOOTTIMER
     systemctl daemon-reload
+    systemctl enable nokvm-bridge-rollback-boot.timer
     systemctl enable --now nokvm-bridge-rollback.timer
+    systemctl is-enabled --quiet nokvm-bridge-rollback-boot.timer || nr_die 'Boot rollback timer not enabled'
     systemctl is-active --quiet nokvm-bridge-rollback.timer || nr_die 'Rollback timer not active; refusing network change'
 }
 
@@ -271,7 +290,7 @@ bridge_confirm() {
     # Delete marker first: timer firing after this point cannot restore.
     rm -f "$STATE/bridge.pending"
     printf 'confirmed\n' > "$STATE/bridge.status"
-    systemctl disable --now nokvm-bridge-rollback.timer || nr_warn 'Could not disable idle timer'
+    systemctl disable --now nokvm-bridge-rollback.timer nokvm-bridge-rollback-boot.timer || nr_warn 'Could not disable idle timers'
     nr_log 'New SSH session and live vmbr0 verified; rollback canceled.'
 }
 
@@ -279,7 +298,7 @@ bridge_rollback() {
     nr_root
     nr_require flock
     "$BRIDGE_BACKEND"
-    systemctl disable --now nokvm-bridge-rollback.timer || :
+    systemctl disable --now nokvm-bridge-rollback.timer nokvm-bridge-rollback-boot.timer || :
     nr_log 'Rollback requested; verify SSH/network now.'
 }
 
@@ -288,7 +307,7 @@ bridge_status() {
     if [[ -f $STATE/bridge.pending ]]; then echo 'Bridge rollback: PENDING (will revert unless confirmed)'
     elif [[ -f $STATE/bridge.status ]]; then printf 'Bridge status: '; cat "$STATE/bridge.status"
     else echo 'Bridge status: not started'; fi
-    systemctl list-timers --all nokvm-bridge-rollback.timer --no-pager || :
+    systemctl list-timers --all 'nokvm-bridge-rollback*.timer' --no-pager || :
 }
 
 cmd=${1:-help}; shift || :

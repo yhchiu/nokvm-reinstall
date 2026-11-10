@@ -26,9 +26,38 @@ nr_prefix_netmask() {
     done
     printf '%s\n' "$out"
 }
+nr_ipv4_int() {
+    nr_ipv4 "$1" || return 1
+    local a b c d
+    local IFS=.
+    read -r a b c d <<< "$1"
+    printf '%u\n' "$(( (10#$a << 24) | (10#$b << 16) | (10#$c << 8) | 10#$d ))"
+}
+nr_gateway_onlink() {
+    nr_cidr "$1" && nr_ipv4 "$2" || return 1
+    local address=${1%/*} prefix=${1#*/} a g mask
+    (( prefix >= 1 && prefix <= 30 )) || return 1
+    a=$(nr_ipv4_int "$address") || return 1
+    g=$(nr_ipv4_int "$2") || return 1
+    mask=$(( (0xffffffff << (32-prefix)) & 0xffffffff ))
+    (( (a & mask) == (g & mask) && a != g ))
+}
 nr_cidr() {
     local addr=${1%/*} prefix=${1#*/}
     [[ $1 == */* ]] && nr_ipv4 "$addr" && nr_prefix_netmask "$prefix" >/dev/null
+}
+nr_safe_mac() { [[ $1 =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]]; }
+nr_target_link() {
+    local root=$1 iface=$2 mac=$3
+    nr_safe_iface "$iface" && nr_safe_mac "$mac" || nr_die 'Invalid MAC/interface for target link'
+    install -d -m 755 "$root/etc/systemd/network"
+    cat > "$root/etc/systemd/network/10-nokvm-uplink.link" <<EOF_LINK
+[Match]
+MACAddress=$mac
+
+[Link]
+Name=$iface
+EOF_LINK
 }
 nr_safe_iface() { [[ $1 =~ ^[a-zA-Z0-9_.:-]{1,15}$ && $1 != *..* ]]; }
 nr_confirm() {

@@ -11,11 +11,9 @@ LOCK=/run/nokvm-bridge.lock
 exec 9>"$LOCK"
 flock -x 9
 [[ -f $PENDING && ! -L $PENDING ]] || exit 0
-[[ -s $STATE/interfaces.before && ! -L $STATE/interfaces.before ]] || exit 1
-# Never follow an attacker-replaced symlink for interfaces.
-[[ -f $CONF && ! -L $CONF ]] || exit 1
-install -m 644 "$STATE/interfaces.before" "${CONF}.nokvm-restore"
-mv -f "${CONF}.nokvm-restore" "$CONF"
+# shellcheck source=../lib/bridge.sh
+source /usr/local/lib/nokvm/bridge.sh
+nr_bridge_restore_files "$STATE" "$CONF" || exit 1
 printf 'rolled-back\n' > "$STATE/bridge.status"
 rm -f "$PENDING"
 # Connection might not yet exist; systemd can retry networking during boot.

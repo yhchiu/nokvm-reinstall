@@ -25,6 +25,7 @@ usage() {
 EXPERIMENTAL LIVE PID 1 takeover — disposable VM or server with OOB ONLY.
   nokvm-reinstall entry takeover live-check
   nokvm-reinstall entry takeover live-prepare --oob-confirmed
+  nokvm-reinstall entry takeover live-cleanup  # before reexec only
   # SSH using another computer/session to TCP 2222:
   ssh -p 2222 root@SERVER_IP 'touch /ssh-confirmed'
   nokvm-reinstall entry takeover live-execute \
@@ -92,6 +93,23 @@ live_prepare() {
     nr_warn "SECONDARY SSH on TCP/$PORT. Log in and run: touch /ssh-confirmed"
     nr_warn 'Do NOT run live-execute without OOB power/console recovery and a tested second SSH session.'
 }
+live_cleanup() {
+    nr_root
+    [[ $(ps -p 1 -o comm=) == systemd ]] || nr_die 'Cleanup unavailable after a real PID 1 replacement'
+    mountpoint -q "$RAM" || nr_die 'No takeover RAM staging mount'
+    nr_confirm 'REMOVE UNUSED RAM TAKEOVER STAGE' || nr_die 'Confirmation declined'
+    if [[ -s $RAM/run/takeover-sshd.pid ]]; then
+        kill "$(cat "$RAM/run/takeover-sshd.pid")" 2>/dev/null || :
+    fi
+    local path
+    for path in dev/pts dev sys proc; do
+        mountpoint -q "$RAM/$path" && umount "$RAM/$path" || :
+    done
+    umount "$RAM" || nr_die 'RAM staging is still in use; disconnect secondary SSH'
+    rmdir "$RAM" || :
+    nr_log 'Unused takeover RAM staging removed. Original host is unchanged.'
+}
+
 live_execute() {
     ((LIVE && OOB)) || nr_die 'Requires --experimental-live AND --oob-confirmed'
     [[ ${NOKVM_ENABLE_LIVE_TAKEOVER:-} == 'I_ACCEPT_UNRECOVERABLE_PID1_FAILURE' ]] || nr_die 'Missing explicit NOKVM_ENABLE_LIVE_TAKEOVER risk acknowledgement'
@@ -114,6 +132,7 @@ live_execute() {
 case "$ACTION" in
     live-check) live_check;;
     live-prepare) live_prepare;;
+    live-cleanup) live_cleanup;;
     live-execute) live_execute;;
     help|-h|--help) usage;;
     *) usage; exit 2;;

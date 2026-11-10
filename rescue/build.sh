@@ -239,6 +239,10 @@ SSHCFG
     total=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
     mib=$((size / 1048576))
     (( total > size/1024 * 3 )) || nr_die 'Too little RAM for the generated rescue image (need > 3x its compressed size)'
+    local uncompressed_kib available_kib
+    uncompressed_kib=$(du -sk "$root" | awk '{print $1}')
+    available_kib=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+    (( available_kib > uncompressed_kib * 2 + 524288 )) || nr_die 'Not enough RAM for expanded initramfs and installer headroom'
     nr_log "Rescue initramfs: ${mib} MiB compressed. Verify full RAM headroom manually."
 }
 

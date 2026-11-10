@@ -12,7 +12,7 @@ source "$BASE/lib/common.sh"
 source "$BASE/targets/rpm.sh"
 
 cmd=${1:-help}; shift || :
-DISTRO= ROOT_DIR= DISK= HOSTNAME= MODE=dhcp IFACE= ADDRESS= GATEWAY= DNS= SSH_KEY= EFI=0
+DISTRO= ROOT_DIR= DISK= HOSTNAME= MODE=dhcp IFACE= ADDRESS= GATEWAY= DNS= SSH_KEY= MAC= EFI=0
 while (($#)); do
     case "$1" in
         --distro) DISTRO=${2:?}; shift 2;;
@@ -20,6 +20,7 @@ while (($#)); do
         --disk) DISK=${2:?}; shift 2;;
         --hostname) HOSTNAME=${2:?}; shift 2;;
         --ssh-key) SSH_KEY=${2:?}; shift 2;;
+        --mac) MAC=${2:?}; shift 2;;
         --network) MODE=${2:?}; shift 2;;
         --interface) IFACE=${2:?}; shift 2;;
         --address) ADDRESS=${2:?}; shift 2;;
@@ -47,7 +48,7 @@ Usage:
   nokvm-reinstall target list
   nokvm-reinstall target plan --distro debian13|ubuntu2404|almalinux9|rocky9
   nokvm-reinstall target bootstrap --distro debian13|ubuntu2404|almalinux9|rocky9 --root /mnt/target \
-      --hostname host.example --ssh-key /root/your.pub --interface eno1 \
+      --hostname host.example --ssh-key /root/your.pub --interface eno1 [--mac MAC] \
       [--network dhcp|static --address IP/CIDR --gateway IP --dns IP]
   nokvm-reinstall target finalize --distro debian13|ubuntu2404|almalinux9|rocky9 --root /mnt/target \
       --disk /dev/sda [--efi]
@@ -75,15 +76,31 @@ validate_target() {
     nr_require blkid; nr_require findmnt; nr_require lsblk
 }
 
+require_empty_target() {
+    # Prevent writes through a pre-existing malicious symlink tree or an
+    # accidental mount of a volume containing important existing files.
+    if [[ -e $ROOT_DIR/lost+found ]]; then
+        [[ -d $ROOT_DIR/lost+found && ! -L $ROOT_DIR/lost+found ]] || nr_die 'Unexpected lost+found entry'
+    fi
+    if find "$ROOT_DIR" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit | grep -q .; then
+        nr_die 'Target filesystem is not empty; bootstrap requires a freshly formatted ext4 volume'
+    fi
+}
+
 validate_options() {
     [[ $HOSTNAME =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]] || nr_die 'Invalid hostname'
     nr_safe_iface "$IFACE" || nr_die 'Invalid target interface'
+    if [[ -z $MAC && -r /sys/class/net/$IFACE/address ]]; then
+        MAC=$(cat "/sys/class/net/$IFACE/address")
+    fi
+    nr_safe_mac "$MAC" || nr_die 'Target NIC MAC is required to preserve interface naming across kernels; supply --mac'
     case "$MODE" in
         dhcp) ;;
         static)
             nr_cidr "$ADDRESS" || nr_die 'Invalid IPv4 CIDR'
             nr_ipv4 "$GATEWAY" || nr_die 'Invalid gateway'
-            nr_ipv4 "$DNS" || nr_die 'Invalid DNS';;
+            nr_ipv4 "$DNS" || nr_die 'Invalid DNS'
+            nr_gateway_onlink "$ADDRESS" "$GATEWAY" || nr_die 'Static gateway must be on-link';;
         *) nr_die 'Unsupported network mode';;
     esac
     [[ -f $SSH_KEY && ! -L $SSH_KEY ]] || nr_die '--ssh-key must reference a public key file'
@@ -127,6 +144,7 @@ set_network() {
 
 bootstrap() {
     validate_target
+    require_empty_target
     local release mirror kernel source
     case "$DISTRO" in debian13|ubuntu2404|almalinux9|rocky9) ;; *) nr_die 'Unsupported bootstrap distro';; esac
     validate_options
@@ -138,14 +156,16 @@ bootstrap() {
     nr_confirm "BOOTSTRAP $DISTRO $source" || nr_die 'Confirmation declined'
     nr_log "Bootstrapping $DISTRO on $source (no partitioning/formatting)"
     debootstrap --arch amd64 --variant=minbase "$release" "$ROOT_DIR" "$mirror"
-    prepare_target_mounts "$ROOT_DIR"
     trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
-    cp /etc/resolv.conf "$ROOT_DIR/etc/resolv.conf"
+    prepare_target_mounts "$ROOT_DIR"
+    rm -f -- "$ROOT_DIR/etc/resolv.conf"
+    cp -L /etc/resolv.conf "$ROOT_DIR/etc/resolv.conf"
     chroot "$ROOT_DIR" /usr/bin/apt-get update
     DEBIAN_FRONTEND=noninteractive chroot "$ROOT_DIR" /usr/bin/apt-get install -y \
         "$kernel" initramfs-tools openssh-server ifupdown systemd-sysv ca-certificates sudo \
         grub-common
     set_network "$ROOT_DIR"
+    nr_target_link "$ROOT_DIR" "$IFACE" "$MAC"
     printf '%s\n' "$HOSTNAME" > "$ROOT_DIR/etc/hostname"
     printf '127.0.0.1 localhost\n127.0.1.1 %s\n' "$HOSTNAME" > "$ROOT_DIR/etc/hosts"
     local uuid
@@ -197,13 +217,13 @@ finalize() {
         printf 'UUID=%s /boot/efi vfat umask=0077 0 1\n' "$espuuid" >> "$ROOT_DIR/etc/fstab"
     fi
     nr_confirm "INSTALL-GRUB $DISK" || nr_die 'Confirmation declined'
-    prepare_target_mounts "$ROOT_DIR"
     trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
+    prepare_target_mounts "$ROOT_DIR"
     if (( EFI == 1 )); then
-        chroot "$ROOT_DIR" apt-get install -y grub-efi-amd64 efibootmgr
+        DEBIAN_FRONTEND=noninteractive chroot "$ROOT_DIR" apt-get install -y grub-efi-amd64 efibootmgr
         chroot "$ROOT_DIR" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=nokvm
     else
-        chroot "$ROOT_DIR" apt-get install -y grub-pc
+        DEBIAN_FRONTEND=noninteractive chroot "$ROOT_DIR" apt-get install -y grub-pc
         chroot "$ROOT_DIR" grub-install --target=i386-pc "$DISK"
     fi
     chroot "$ROOT_DIR" update-initramfs -u -k all

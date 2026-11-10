@@ -45,14 +45,24 @@ nr_rpm_bootstrap() {
     nr_log 'Starting RPM installroot with cryptographic package signature verification'
     # Runtime must be fully resident in RAM, away from target disk.
     mkdir -p "$runtime/mnt/nokvm-target" "$runtime"/{proc,sys,dev,run}
+    rm -f -- "$runtime/etc/resolv.conf"
     cp -L /etc/resolv.conf "$runtime/etc/resolv.conf"
+    trap 'nr_rpm_cleanup "$runtime"' EXIT
     mount --bind "$ROOT_DIR" "$runtime/mnt/nokvm-target"
     mount --bind /dev "$runtime/dev"
     mount -t proc proc "$runtime/proc"
     mount --bind /sys "$runtime/sys"
-    # Use a cleanup trap across RPM scripts and post-install configuration.
-    trap 'nr_rpm_cleanup "$runtime"' EXIT
-    # SELinux installroot support relies on target scripts and RPM labels;
+    # Cleanup trap is installed before first mount to handle partial setup.
+    # DNF may resolve file:// GPG key references relative to installroot.
+    # Stage repo definitions and key files from the digest-pinned runtime.
+    mkdir -p "$ROOT_DIR/etc/pki/rpm-gpg" "$ROOT_DIR/etc/yum.repos.d"
+    cp -a "$runtime/etc/yum.repos.d/." "$ROOT_DIR/etc/yum.repos.d/"
+    if [[ -d $runtime/etc/pki/rpm-gpg ]]; then
+        cp -a "$runtime/etc/pki/rpm-gpg/." "$ROOT_DIR/etc/pki/rpm-gpg/"
+    fi
+    # Never disable package signature verification. The matching distro's
+    # release package will establish the repo + key configuration permanently.
+    # SELinux installroot support depends on target scripts and RPM labels;
     # relabel on the first boot is required by the resulting OS.
     chroot "$runtime" /usr/bin/dnf -y --releasever=9 \
         --installroot=/mnt/nokvm-target \
@@ -78,6 +88,7 @@ nr_rpm_bootstrap() {
         printf '\n[ipv6]\nmethod=disabled\n'
     } > "$ROOT_DIR/etc/NetworkManager/system-connections/nokvm-uplink.nmconnection"
     chmod 600 "$ROOT_DIR/etc/NetworkManager/system-connections/nokvm-uplink.nmconnection"
+    nr_target_link "$ROOT_DIR" "$IFACE" "$MAC"
     printf '%s\n' "$HOSTNAME" > "$ROOT_DIR/etc/hostname"
     printf '127.0.0.1 localhost\n127.0.1.1 %s\n' "$HOSTNAME" > "$ROOT_DIR/etc/hosts"
     uuid=$(blkid -s UUID -o value "$source")
@@ -131,8 +142,8 @@ nr_rpm_finalize() {
         [[ $efi_esp_part =~ ^[0-9]+$ ]] || nr_die 'ESP must be a disk partition'
     fi
     nr_confirm "INSTALL-GRUB $DISK" || nr_die 'Confirmation declined'
-    prepare_target_mounts "$ROOT_DIR"
     trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
+    prepare_target_mounts "$ROOT_DIR"
     if ((EFI)); then
         chroot "$ROOT_DIR" /usr/bin/dnf -y install grub2-efi-x64 shim-x64 efibootmgr
         printf 'UUID=%s /boot/efi vfat umask=0077 0 1\n' "$espuuid" >> "$ROOT_DIR/etc/fstab"

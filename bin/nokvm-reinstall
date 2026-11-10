@@ -15,7 +15,7 @@ nokvm-reinstall rescue check|prepare|status|arm|disarm|cleanup [options]
 nokvm-reinstall target list|plan|bootstrap|finalize|verify [options]
 nokvm-reinstall proxmox check|prepare-kernel|install|verify|bridge-plan [options]
 nokvm-reinstall entry kexec check|load|execute|unload [options]
-nokvm-reinstall entry takeover check|simulate|live-check|live-prepare|live-execute [options]
+nokvm-reinstall entry takeover check|simulate|live-check|live-prepare|live-cleanup|live-execute [options]
 
 The existing debian13-remote-install.sh CLI is retained unchanged.
 All disk changes require interactive typed confirmation. No automatic reboot.

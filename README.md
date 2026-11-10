@@ -1,12 +1,12 @@
 # nokvm-reinstall
 
-> **Development status (2026-11-10):** The original Debian 13 Installer path
-> is preserved. An **experimental** universal RAM rescue, Debian/Ubuntu and
-> Alma/Rocky target adapters, Proxmox bridge rollback, kexec, and a highly
-> dangerous live-takeover research backend have been added. None of the new
-> full-reinstall paths has passed QEMU first-boot acceptance in this build
-> environment. See [Implementation status](docs/IMPLEMENTATION.md) and
-> [test report](docs/TEST_REPORT.md) before using anything on a real host.
+> **Development status (2026-11-10):** The original Debian 13 installer path
+> is preserved. An experimental RAM rescue has completed one QEMU BIOS
+> Debian 13 install through first-boot SSH on a disposable host. Ubuntu
+> 24.04, AlmaLinux 9, Rocky Linux 9, UEFI, Proxmox bridge rollback, kexec,
+> and live takeover have not passed that check. See
+> [Implementation status](docs/IMPLEMENTATION.md) and
+> [test report](docs/TEST_REPORT.md). This tree is not production-ready.
 
 ## Multi-distro extension (experimental)
 

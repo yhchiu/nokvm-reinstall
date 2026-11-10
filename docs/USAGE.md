@@ -150,9 +150,13 @@ NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK \
   tests/qemu-install-e2e.sh debian13 /path/to/private_ssh_key
 ```
 
-The full E2E script generates a **new temporary** qcow2, formats only the
-guest's `/dev/vda`, and attempts SSH into the newly installed OS. Run it
-individually for each supported target before trusting its install adapter.
+The full E2E script generates a new temporary qcow2, formats only the guest's
+`/dev/vda`, and attempts SSH into the newly installed OS. It syncs and
+unmounts that filesystem before stopping the installer VM. Stopping QEMU
+earlier leaves GRUB's boot image on the disk and the ext4 files in the guest
+page cache, so the next boot stops at the `grub>` prompt. Run the script
+separately for each target before trusting that adapter. Debian 13 BIOS is
+the only target with a recorded first-boot pass.
 
 ## Live takeover — DANGEROUS, unsupported on production
 

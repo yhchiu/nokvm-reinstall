@@ -20,6 +20,14 @@ mount -t tmpfs -o mode=1777 tmpfs /dev/shm || :
 [ -x /sbin/modprobe ] && /sbin/modprobe nvme 2>/dev/null || :
 [ -x /sbin/modprobe ] && /sbin/modprobe ahci 2>/dev/null || :
 
+# Load NIC and storage controller modules by PCI modalias. No disks mounted.
+for device in /sys/bus/pci/devices/*; do
+    [ -r "$device/class" ] && [ -r "$device/modalias" ] || continue
+    case "$(cat "$device/class")" in
+        0x01*|0x02*) modprobe -b "$(cat "$device/modalias")" 2>/dev/null || : ;;
+    esac
+done
+
 # Redirect warnings to the physical console if one exists (for lab testing).
 log() { printf '[nokvm-rescue] %s\n' "$*" >/dev/console; }
 log 'RAM rescue booted; original disks are not mounted by default.'
@@ -41,8 +49,6 @@ sshd_pid=$!
 log 'SSH is ready on TCP/22 (root, public key only).'
 log 'Verify network and lsblk; use nokvm-rescue before any installation.'
 # PID 1 must remain alive; continue to provide shell on local console.
-while kill -0 "$sshd_pid" 2>/dev/null; do
-    sleep 10
- done
+wait "$sshd_pid" || :
 log 'sshd exited. Console recovery required.'
 exec /bin/sh </dev/console >/dev/console 2>&1

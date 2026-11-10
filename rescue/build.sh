@@ -76,6 +76,12 @@ check_host() {
     if [[ $NR_OVERRIDE_GRUB != 1 ]]; then
         nr_boot_grubenv_safe || nr_die 'GRUB environment may not clear next_entry on reboot'
     fi
+    local ram_kib boot_mib workspace_mib
+    ram_kib=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
+    (( ram_kib >= 2097152 )) || nr_die 'RAM rescue requires >= 2 GiB RAM'
+    boot_mib=$(df -Pm /boot | awk 'NR==2 {print $4}')
+    workspace_mib=$(df -Pm /root | awk 'NR==2 {print $4}')
+    (( boot_mib >= 768 && workspace_mib >= 1536 )) || nr_die 'Need >= 768 MiB free under /boot and >= 1.5 GiB workspace'
     nr_network_detect
     if [[ $NR_OVERRIDE_NETWORK != 1 ]]; then
         local active=0 p
@@ -130,12 +136,14 @@ build_alpine() {
     nr_require ssh-keygen
     verify_key
     [[ ! -e "$NR_STATE" ]] || nr_die 'Rescue already prepared; cleanup before a new build'
+    [[ ! -e "$NR_WORK/rootfs" ]] || nr_die 'Incomplete previous rescue build exists; run cleanup first' 
     mkdir -p "$NR_WORK" "$NR_BOOT"
     chmod 700 "$NR_WORK" "$NR_BOOT"
     root="$NR_WORK/rootfs"
     mkdir -p "$root"
     fetch_base "$root"
-    cp /etc/resolv.conf "$root/etc/resolv.conf"
+    rm -f "$root/etc/resolv.conf"
+    install -m 644 /etc/resolv.conf "$root/etc/resolv.conf"
     printf '%s\n' "${NR_SOURCE}/${NR_BRANCH}/main" "${NR_SOURCE}/${NR_BRANCH}/community" > "$root/etc/apk/repositories"
     # Alpine's apk verifies repository APKINDEX and package signatures with its trusted keys.
     chroot "$root" /sbin/apk --no-cache add \

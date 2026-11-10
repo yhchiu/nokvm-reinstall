@@ -66,8 +66,8 @@ validate_target() {
     ROOT_DIR=$(nr_abs_existing_dir "$ROOT_DIR")
     [[ $ROOT_DIR != / && $ROOT_DIR != /boot && $ROOT_DIR != /root ]] || nr_die 'Target path is unsafe'
     local source fstype
-    source=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE)
-    fstype=$(findmnt -rn -M "$ROOT_DIR" -o FSTYPE)
+    source=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE) || nr_die 'Target must be a mounted block filesystem'
+    fstype=$(findmnt -rn -M "$ROOT_DIR" -o FSTYPE) || nr_die 'Cannot inspect target filesystem'
     [[ -n $source && $source == /dev/* && $fstype == ext4 ]] || nr_die 'Target must be a mounted block filesystem'
     [[ ! -L $ROOT_DIR/etc ]] || nr_die 'Target /etc symlink is unsafe'
     nr_require blkid; nr_require findmnt; nr_require lsblk
@@ -96,11 +96,10 @@ prepare_target_mounts() {
     mount --bind /dev/pts "$dir/dev/pts"
     mount -t proc proc "$dir/proc"
     mount --bind /sys "$dir/sys"
-    mount --bind /run "$dir/run"
 }
 cleanup_target_mounts() {
     local dir=$1 path
-    for path in run sys proc dev/pts dev; do
+    for path in sys proc dev/pts dev; do
         if mountpoint -q "$dir/$path"; then umount "$dir/$path" || nr_warn "Could not unmount $dir/$path"; fi
     done
 }
@@ -164,6 +163,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 SSHCONF
+    mkdir -p "$ROOT_DIR/run/sshd"
     chroot "$ROOT_DIR" /usr/sbin/sshd -t
     printf '%s\n' "$DISTRO" > "$ROOT_DIR/root/nokvm-target"
     trap - EXIT

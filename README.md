@@ -1,5 +1,40 @@
 # nokvm-reinstall
 
+**Experimental remote Linux reinstallation toolkit without KVM/IPMI.**
+
+The original `debian13-remote-install.sh` manual Debian Installer workflow is
+preserved. A new extensible experimental pathway adds an offline Alpine RAM
+rescue, target adapters, an opt-in kexec loader, and an isolated takeover PoC.
+
+> **Not production-ready:** The Alpine rescue and target installation routes
+> have not passed QEMU/physical boot testing. Do **not** use them to wipe an
+> important remote server without independent hardware acceptance testing.
+
+## New CLI
+
+```bash
+make check
+./bin/nokvm-reinstall --help
+./bin/nokvm-reinstall target list
+./bin/nokvm-reinstall rescue check
+```
+
+Read [experimental usage](docs/USAGE.md) and
+[implementation status / unresolved gaps](docs/IMPLEMENTATION.md) before use.
+
+**Status by phase:** shared safety checks (1), Alpine RAM image builder (2),
+RAM network/SSH diagnostics (3), Debian/Ubuntu bootstraps plus Alma/Rocky
+planning adapters (4 — partial), staged Proxmox conversion (5), guarded kexec
+(6), isolated takeover PoC only (7 — no live PID 1 takeover).
+
+## Original Debian 13 workflow
+
+The sections below describe the **original, separate** Debian Installer method.
+They are retained for compatibility with the uploaded repository.
+
+---
+
+
 Safely bootstrap a remote Debian reinstall on servers without KVM, IPMI, iDRAC, iLO, or other out-of-band console access.
 
 `nokvm-reinstall` prepares a Debian 13 installer on an existing Linux system, adds it as a **one-shot GRUB boot entry**, and starts Debian Installer's SSH `network-console`.

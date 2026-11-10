@@ -18,7 +18,11 @@ nr_boot_secureboot() {
 }
 nr_boot_cfg() {
     local p
-    for p in /etc/grub2-efi.cfg /etc/grub2.cfg /boot/grub/grub.cfg /boot/grub2/grub.cfg; do
+    if [[ -d /sys/firmware/efi && -e /etc/grub2-efi.cfg ]]; then
+        p=$(readlink -f /etc/grub2-efi.cfg)
+        [[ -f $p ]] && { printf '%s\n' "$p"; return; }
+    fi
+    for p in /etc/grub2.cfg /boot/grub/grub.cfg /boot/grub2/grub.cfg; do
         [[ -e $p ]] || continue
         p=$(readlink -f "$p")
         [[ -f $p ]] && { printf '%s\n' "$p"; return; }
@@ -84,6 +88,7 @@ nr_boot_install_entry() {
     [[ $uuid =~ ^[a-zA-Z0-9-]+$ ]] || nr_die 'Unexpected boot filesystem UUID'
     prefix=$(nr_boot_paths "$name")
     pair=$(nr_boot_command_pair "$cfg"); IFS=' ' read -r linux_cmd initrd_cmd <<< "$pair"
+    [[ ! -L $custom ]] || nr_die 'Refusing symlinked 40_custom'
     [[ -f $custom ]] || { printf '#!/bin/sh\nexec tail -n +3 $0\n' > "$custom"; chmod 755 "$custom"; }
     tmp=$(mktemp "${custom}.nr.XXXXXXXX")
     awk -v b="# BEGIN $marker" -v e="# END $marker" '
@@ -99,7 +104,15 @@ menuentry '$entry' --id '$entry' {
 # END $marker
 EOF_ENTRY
     chmod --reference="$custom" "$tmp"
+    local backup
+    backup=$(mktemp "${custom}.backup.XXXXXXXX")
+    cp -p "$custom" "$backup"
     mv "$tmp" "$custom"
-    nr_boot_generate "$cfg"
-    grep -Fq -- "--id '$entry'" "$cfg" || nr_die 'Generated GRUB entry missing'
+    if ! nr_boot_generate "$cfg" || ! grep -Fq -- "--id '$entry'" "$cfg"; then
+        cp -p "$backup" "$custom"
+        nr_boot_generate "$cfg" || nr_warn 'GRUB restoration failed; inspect manually'
+        rm -f "$backup"
+        nr_die 'GRUB generation failed; restored original 40_custom'
+    fi
+    rm -f "$backup"
 }

@@ -1,0 +1,133 @@
+"""Fast, non-privileged tests. No command here can reformat or reboot."""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / 'bin/nokvm-reinstall'
+
+
+def run(*args, env=None):
+    return subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+class ExtendedTests(unittest.TestCase):
+    def test_rpm_plans_advertise_backend(self):
+        for distro in ('almalinux9', 'rocky9'):
+            r = run(str(CLI), 'target', 'plan', '--distro', distro)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('DNF installroot', r.stdout)
+            self.assertNotIn('plan only', r.stdout)
+
+    def test_rpm_bootstrap_cannot_write_unmounted_host_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = run(str(CLI), 'target', 'bootstrap', '--distro', 'almalinux9', '--root', d)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('mounted block filesystem', r.stderr)
+            self.assertEqual(list(Path(d).iterdir()), [])
+
+    def test_empty_bootstrap_requirement_rejects_existing_target_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'lost+found').mkdir()
+            (Path(d) / 'etc').mkdir()
+            installer = (ROOT / 'targets/installer.sh').read_text()
+            helper = 'require_empty_target() {' + installer.split('require_empty_target() {', 1)[1].split('\n}\n', 1)[0] + '\n}'
+            src = f'source "{ROOT}/lib/common.sh"; ROOT_DIR="{d}"; {helper}; require_empty_target' 
+            # Keep this test nonprivileged: isolate the pure helper's function.
+            r = run('bash', '-euc', src)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('not empty', r.stderr)
+
+    def test_rpm_runtime_builder_refuses_unpinned_image(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = run(str(ROOT / 'tools/build-rpm-runtime.sh'), '--distro', 'rocky9',
+                    '--image', 'rockylinux:9', '--output', str(Path(d)/'runtime.tar'))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('digest is mandatory', r.stderr)
+            self.assertFalse((Path(d)/'runtime.tar').exists())
+
+    def test_rpm_repo_package_gpgcheck_guard(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d) / 'etc/yum.repos.d'
+            repo.mkdir(parents=True)
+            conf = repo / 'example.repo'
+            base = f'source "{ROOT}/lib/common.sh"; source "{ROOT}/targets/rpm.sh"; nr_rpm_repos_verified "{d}"'
+            conf.write_text('[baseos]\ngpgcheck=1\nrepo_gpgcheck=0\n')
+            self.assertEqual(run('bash', '-euc', base).returncode, 0)
+            conf.write_text('[baseos]\ngpgcheck=0\n')
+            result = run('bash', '-euc', base)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Unsigned repository policy', result.stderr)
+
+    def test_bridge_rollback_restores_exact_bytes_and_refuses_symlinks(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / 'state'
+            state.mkdir()
+            conf = Path(d) / 'interfaces'
+            expected = '# before\nauto lo\niface lo inet loopback\n'
+            (state / 'interfaces.before').write_text(expected)
+            conf.write_text('auto vmbr0\n')
+            cmd = f'source "{ROOT}/lib/bridge.sh"; nr_bridge_restore_files "{state}" "{conf}"'
+            r = run('bash', '-euc', cmd)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(conf.read_text(), expected)
+            conf.unlink()
+            conf.symlink_to(state / 'interfaces.before')
+            r = run('bash', '-euc', cmd)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertEqual((state / 'interfaces.before').read_text(), expected)
+
+    def test_proxmox_bridge_invalid_timeout(self):
+        # Fail before running any modification, even if not on Debian 13.
+        # Timeout validation is intentionally not first in the current script;
+        # this test ensures the command does not silently succeed.
+        result = run(str(CLI), 'proxmox', 'bridge-apply', '--timeout', 'forever')
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_proxmox_rollback_script_requires_pending_marker(self):
+        source = (ROOT / 'targets/proxmox-bridge-rollback.sh').read_text()
+        self.assertIn('bridge.pending', source)
+        self.assertIn('flock -x', source)
+        self.assertIn('interfaces.before', (ROOT / 'lib/bridge.sh').read_text())
+        self.assertIn('ifreload -a', source)
+        self.assertIn('nr_bridge_restore_files', source)
+        proxmox = (ROOT / 'targets/proxmox.sh').read_text()
+        for part in ('OnActiveSec=', 'OnBootSec=60s', 'BRIDGE_BOOT_TIMER', 'SSH_CONNECTION',
+                     'bridge-confirm', 'bridge-rollback', 'nr_confirm'):
+            self.assertIn(part, proxmox)
+
+    def test_takeover_live_requires_multiple_independent_approvals(self):
+        for name in ('live-prepare', 'live-execute'):
+            r = run(str(CLI), 'entry', 'takeover', name)
+            self.assertNotEqual(r.returncode, 0, f'{name} unexpectedly permitted')
+        r = run(str(CLI), 'entry', 'takeover', 'live-execute',
+                '--experimental-live', '--oob-confirmed')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('NOKVM_ENABLE_LIVE_TAKEOVER', r.stderr)
+
+    def test_takeover_c_helper_static_compiles_and_self_tests(self):
+        if not subprocess.run(['sh', '-c', 'command -v cc >/dev/null'], capture_output=True).returncode == 0:
+            self.skipTest('C compiler not installed')
+        with tempfile.TemporaryDirectory() as d:
+            binary = Path(d) / 'takeover-helper'
+            r = run('cc', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
+                    str(ROOT / 'entry/takeover-init.c'), '-o', str(binary))
+            if r.returncode and 'cannot find' in r.stderr:
+                self.skipTest('static libc not installed')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = run(str(binary), '--self-test')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = run(str(binary))
+            self.assertEqual(r.returncode, 2, 'Helper MUST reject non-PID1 execution')
+
+    def test_build_rescue_requires_runtime_sha_if_supplied(self):
+        # The actual prepare command is intentionally NOT called on the host.
+        source = (ROOT / 'rescue/build.sh').read_text()
+        self.assertIn('nr_sha256 "$NR_RPM_RUNTIME" "$NR_RPM_SHA"', source)
+        self.assertIn('stage_rpm_runtime "$root"', source)
+
+
+if __name__ == '__main__':
+    unittest.main()

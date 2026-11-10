@@ -16,6 +16,10 @@ class CommonTests(unittest.TestCase):
         for ip in ("1.2.3.999", "10.1.2", "1.2.3.4;echo unsafe", "1..2.3"):
             self.assertNotEqual(0, bash(f'nr_ipv4 "{ip}"').returncode)
 
+    def test_interface_rejects_shell_metacharacters(self):
+        self.assertEqual(0, bash('nr_safe_iface eno1').returncode)
+        self.assertNotEqual(0, bash("nr_safe_iface 'eth0;reboot'").returncode)
+
     def test_cidr(self):
         self.assertEqual(0, bash('nr_cidr 192.0.2.10/24').returncode)
         self.assertNotEqual(0, bash('nr_cidr 192.0.2.10/33').returncode)

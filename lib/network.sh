@@ -15,7 +15,9 @@ nr_network_detect() {
     nr_address=${nr_addrs[0]}
     nr_cidr "$nr_address" || nr_die 'Invalid detected CIDR'
     nr_dns=$(awk '$1=="nameserver" && $2 !~ /^127\./ {print $2; exit}' /etc/resolv.conf)
-    [[ -n $nr_dns ]] && nr_ipv4 "$nr_dns" || nr_die 'Explicit IPv4 DNS is required'
+    # A resolved stub such as 127.0.0.53 is not portable to RAM rescue.
+    # Caller may supply --dns; DHCP does not need a preconfigured resolver.
+    if [[ -n $nr_dns ]]; then nr_ipv4 "$nr_dns" || nr_dns=; fi
     (( $(ip -4 rule show | awk '$1!="0:"&&$1!="32766:"&&$1!="32767:"{n++}END{print n+0}') == 0 )) || nr_die 'Policy routing is unsupported'
     [[ -e /sys/class/net/$nr_iface/device ]] || nr_die 'Virtual network uplink unsupported'
 }

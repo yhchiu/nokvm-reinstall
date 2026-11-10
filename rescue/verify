@@ -1,0 +1,17 @@
+#!/bin/sh
+# Safe, read-only diagnostics inside Alpine RAM rescue.
+set -eu
+printf '%s\n' '=== Rescue verification (no disks altered) ==='
+printf 'Kernel: '; uname -r
+printf 'Root: '; findmnt -n -o SOURCE,FSTYPE / || :
+printf '\nNetworking:\n'
+ip -br link
+ip -br addr
+ip -4 route
+printf '\nDisks (DO NOT guess the target from sda alone):\n'
+lsblk -e7 -o NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINTS,MODEL,SERIAL
+printf '\nMounted filesystems:\n'
+findmnt -r
+printf '\nFree memory:\n'
+free -h
+printf '\nIMPORTANT: This tool does not partition or format disks.\n'

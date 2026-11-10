@@ -1,0 +1,30 @@
+#!/bin/sh
+# Strict, self-contained network bringup, consuming builder-generated settings.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+. /etc/nokvm-rescue/network.conf
+
+resolve_interface() {
+    local_net='' # not 'local' for POSIX shell
+    for node in /sys/class/net/*; do
+        [ -r "$node/address" ] || continue
+        mac=$(cat "$node/address")
+        if [ "$mac" = "$NR_MAC" ]; then
+            local_net=${node##*/}
+            break
+        fi
+    done
+    [ -n "$local_net" ] || { echo 'Network interface MAC not found' >&2; return 1; }
+    printf '%s\n' "$local_net"
+}
+iface=$(resolve_interface)
+ip link set "$iface" up
+if [ "$NR_NETWORK" = dhcp ]; then
+    udhcpc -n -q -t 10 -T 3 -i "$iface" -s /usr/local/sbin/nokvm-dhcp-hook
+else
+    ip addr add "$NR_ADDRESS" dev "$iface"
+    ip route add default via "$NR_GATEWAY" dev "$iface"
+    printf 'nameserver %s\n' "$NR_DNS" > /etc/resolv.conf
+fi
+ip -4 addr show dev "$iface" | grep -q 'inet '
+ip -4 route show default | grep -q '^default '

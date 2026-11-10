@@ -1,0 +1,48 @@
+#!/bin/sh
+# PID 1 for the standalone Alpine RAM rescue initramfs.
+# No disk is mounted automatically. SSH key authentication only.
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+mkdir -p /proc /sys /dev /run /tmp /var/log /root/.ssh
+mount -t proc proc /proc || exec /bin/sh
+mount -t sysfs sysfs /sys || exec /bin/sh
+mount -t devtmpfs devtmpfs /dev || exec /bin/sh
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run || :
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp || :
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts || :
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm || :
+[ -x /sbin/mdev ] && /sbin/mdev -s || :
+[ -x /sbin/depmod ] && /sbin/depmod -a || :
+[ -x /sbin/modprobe ] && /sbin/modprobe virtio_net 2>/dev/null || :
+[ -x /sbin/modprobe ] && /sbin/modprobe e1000e 2>/dev/null || :
+[ -x /sbin/modprobe ] && /sbin/modprobe nvme 2>/dev/null || :
+[ -x /sbin/modprobe ] && /sbin/modprobe ahci 2>/dev/null || :
+
+# Redirect warnings to the physical console if one exists (for lab testing).
+log() { printf '[nokvm-rescue] %s\n' "$*" >/dev/console; }
+log 'RAM rescue booted; original disks are not mounted by default.'
+
+if ! /usr/local/sbin/nokvm-rescue-network; then
+    log 'NETWORK FAILED. Console recovery required; no automatic disk changes.'
+    exec /bin/sh </dev/console >/dev/console 2>&1
+fi
+
+chmod 700 /root /root/.ssh
+chmod 600 /root/.ssh/authorized_keys
+mkdir -p /run/sshd
+if ! /usr/sbin/sshd -t; then
+    log 'sshd configuration invalid. Console recovery required.'
+    exec /bin/sh </dev/console >/dev/console 2>&1
+fi
+/usr/sbin/sshd -D -e > /run/sshd.log 2>&1 &
+sshd_pid=$!
+log 'SSH is ready on TCP/22 (root, public key only).'
+log 'Verify network and lsblk; use nokvm-rescue before any installation.'
+# PID 1 must remain alive; continue to provide shell on local console.
+while kill -0 "$sshd_pid" 2>/dev/null; do
+    sleep 10
+ done
+log 'sshd exited. Console recovery required.'
+exec /bin/sh </dev/console >/dev/console 2>&1

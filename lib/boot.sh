@@ -83,7 +83,7 @@ nr_boot_install_entry() {
     uuid=$(grub-probe --target=fs_uuid /boot) || nr_die 'Cannot read /boot UUID'
     [[ $uuid =~ ^[a-zA-Z0-9-]+$ ]] || nr_die 'Unexpected boot filesystem UUID'
     prefix=$(nr_boot_paths "$name")
-    pair=$(nr_boot_command_pair "$cfg"); read -r linux_cmd initrd_cmd <<< "$pair"
+    pair=$(nr_boot_command_pair "$cfg"); IFS=' ' read -r linux_cmd initrd_cmd <<< "$pair"
     [[ -f $custom ]] || { printf '#!/bin/sh\nexec tail -n +3 $0\n' > "$custom"; chmod 755 "$custom"; }
     tmp=$(mktemp "${custom}.nr.XXXXXXXX")
     awk -v b="# BEGIN $marker" -v e="# END $marker" '

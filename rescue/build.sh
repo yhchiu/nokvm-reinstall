@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# Assemble a self-contained, offline-bootable Alpine RAM rescue kernel + initramfs.
+# All downloads, package installation, keys and network configuration occur BEFORE reboot.
+set -Eeuo pipefail
+IFS=$'\n\t'
+umask 077
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=../lib/common.sh
+source "$HERE/lib/common.sh"
+# shellcheck source=../lib/boot.sh
+source "$HERE/lib/boot.sh"
+# shellcheck source=../lib/network.sh
+source "$HERE/lib/network.sh"
+
+NR_VERSION=3.24.4
+NR_BRANCH=v3.24
+NR_ARCH=x86_64
+NR_SOURCE=https://dl-cdn.alpinelinux.org/alpine
+NR_WORK=/root/nokvm-rescue
+NR_BOOT=/boot/nokvm-rescue
+NR_ID=nokvm-alpine-rescue
+NR_MODE=static
+NR_KEY=
+NR_ALLOW_SB=0
+NR_OVERRIDE_GRUB=0
+NR_OVERRIDE_NETWORK=0
+NR_STATE="$NR_WORK/state"
+NR_MARKER=nokvm-alpine-rescue
+
+usage() {
+    cat <<'HELP'
+Usage: rescue/build.sh check|prepare|status|arm|disarm|cleanup [options]
+  --ssh-key FILE          REQUIRED for prepare; public key (not a private key)
+  --network static|dhcp   static clones current IPv4; dhcp still pins NIC MAC
+  --interface NAME        Explicit existing uplink (must match primary route)
+  --address IP/PREFIX     Static IP override
+  --gateway IPv4          Static gateway override
+  --dns IPv4              Static DNS override (first server)
+  --allow-secure-boot     Override bootloader security check (unsafe)
+  --force-network        Override network topology check (unsafe)
+  --force-grubenv        Override unsafe GRUB environment checks (unsafe)
+
+Commands never reboot, erase, repartition or format any disks.
+WARNING: the full rescue kernel/module/rootfs artifact is large; ensure
+>=2 GiB RAM and enough free space under /boot before preparing.
+HELP
+}
+
+cmd=${1:-help}; shift || :
+NR_IFACE= NR_ADDRESS= NR_GATEWAY= NR_DNS=
+while (($#)); do
+    case "$1" in
+      --ssh-key) NR_KEY=${2:?}; shift 2;;
+      --network) NR_MODE=${2:?}; shift 2;;
+      --interface) NR_IFACE=${2:?}; shift 2;;
+      --address) NR_ADDRESS=${2:?}; shift 2;;
+      --gateway) NR_GATEWAY=${2:?}; shift 2;;
+      --dns) NR_DNS=${2:?}; shift 2;;
+      --allow-secure-boot) NR_ALLOW_SB=1; shift;;
+      --force-network) NR_OVERRIDE_NETWORK=1; shift;;
+      --force-grubenv) NR_OVERRIDE_GRUB=1; shift;;
+      -h|--help) usage; exit 0;;
+      *) nr_die "Unknown option: $1";;
+    esac
+ done
+case $NR_MODE in dhcp|static) ;; *) nr_die 'Network must be static or dhcp';; esac
+
+check_host() {
+    nr_root
+    [[ $(uname -m) == x86_64 ]] || nr_die 'x86_64 only'
+    local sb
+    sb=$(nr_boot_secureboot)
+    [[ $sb == disabled || $sb == not-applicable || $NR_ALLOW_SB == 1 ]] || nr_die "Secure Boot state: $sb. Cannot safely stage unsigned rescue."
+    nr_require ip; nr_require grub-probe; nr_require sha256sum
+    nr_require findmnt
+    if [[ $NR_OVERRIDE_GRUB != 1 ]]; then
+        nr_boot_grubenv_safe || nr_die 'GRUB environment may not clear next_entry on reboot'
+    fi
+    nr_network_detect
+    if [[ $NR_OVERRIDE_NETWORK != 1 ]]; then
+        local active=0 p
+        for p in /sys/class/net/*; do
+            [[ -e $p/device && -r $p/carrier ]] || continue
+            [[ $(cat "$p/carrier" 2>/dev/null) == 1 ]] && active=$((active+1))
+        done
+        (( active <= 1 )) || nr_die 'Multiple physical NICs with carrier; refused'
+    fi
+    if [[ -n $NR_IFACE && $NR_IFACE != "$nr_iface" ]]; then nr_die 'Explicit interface must match IPv4 default route'; fi
+    NR_IFACE=$nr_iface
+    [[ -n $NR_ADDRESS ]] || NR_ADDRESS=$nr_address
+    [[ -n $NR_GATEWAY ]] || NR_GATEWAY=$nr_gateway
+    [[ -n $NR_DNS ]] || NR_DNS=$nr_dns
+    if [[ $NR_MODE == static ]]; then
+        nr_cidr "$NR_ADDRESS" || nr_die 'Invalid CIDR'
+        nr_ipv4 "$NR_GATEWAY" || nr_die 'Invalid gateway'
+        nr_ipv4 "$NR_DNS" || nr_die 'Invalid DNS'
+    fi
+    NR_MAC=$(cat "/sys/class/net/$NR_IFACE/address")
+    [[ $NR_MAC =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]] || nr_die 'Unexpected NIC MAC'
+    printf 'Mode: %s, NIC: %s (%s), Address: %s, Gateway: %s\n' \
+        "$NR_MODE" "$NR_IFACE" "$NR_MAC" "${NR_ADDRESS:-DHCP}" "${NR_GATEWAY:-DHCP}"
+}
+
+verify_key() {
+    [[ -f $NR_KEY && ! -L $NR_KEY ]] || nr_die 'Provide a regular SSH public key file'
+    [[ $(wc -l < "$NR_KEY") -eq 1 ]] || nr_die 'Use exactly one SSH public key'
+    grep -Eq '^(ssh-ed25519|ecdsa-sha2-nistp256|rsa-sha2-512|rsa-sha2-256|ssh-rsa) [A-Za-z0-9+/=]+' "$NR_KEY" || nr_die 'Invalid SSH public key format'
+    nr_require ssh-keygen
+    ssh-keygen -lf "$NR_KEY" >/dev/null || nr_die 'SSH key failed structural validation'
+}
+
+fetch_base() {
+    local root=$1 file="alpine-minirootfs-${NR_VERSION}-${NR_ARCH}.tar.gz" url hash
+    local rel="${NR_SOURCE}/${NR_BRANCH}/releases/${NR_ARCH}"
+    mkdir -p "$NR_WORK/cache"
+    url="$rel/$file"
+    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$url.sha256" -o "$NR_WORK/cache/$file.sha256"
+    hash=$(awk -v f="$file" '$2==f || $2=="*"f {print $1; exit}' "$NR_WORK/cache/$file.sha256")
+    [[ $hash =~ ^[a-fA-F0-9]{64}$ ]] || nr_die 'Alpine release checksum not found'
+    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$url" -o "$NR_WORK/cache/$file"
+    nr_sha256 "$NR_WORK/cache/$file" "$hash"
+    # Official release tarball, verified using same-mirror manifest and TLS.
+    tar --numeric-owner -xzf "$NR_WORK/cache/$file" -C "$root"
+    printf '%s  %s\n' "$hash" "$file" > "$NR_WORK/alpine-source.sha256"
+}
+
+build_alpine() {
+    local root="$NR_WORK/rootfs" kernel size total mib
+    nr_require curl; nr_require tar; nr_require cpio; nr_require gzip; nr_require openssl; nr_require chroot
+    nr_require ssh-keygen
+    verify_key
+    [[ ! -e "$NR_STATE" ]] || nr_die 'Rescue already prepared; cleanup before a new build'
+    mkdir -p "$NR_WORK" "$NR_BOOT"
+    chmod 700 "$NR_WORK" "$NR_BOOT"
+    root="$NR_WORK/rootfs"
+    mkdir -p "$root"
+    fetch_base "$root"
+    cp /etc/resolv.conf "$root/etc/resolv.conf"
+    printf '%s\n' "${NR_SOURCE}/${NR_BRANCH}/main" "${NR_SOURCE}/${NR_BRANCH}/community" > "$root/etc/apk/repositories"
+    # Alpine's apk verifies repository APKINDEX and package signatures with its trusted keys.
+    chroot "$root" /sbin/apk --no-cache add \
+        alpine-base linux-lts openssh iproute2 kmod util-linux \
+        e2fsprogs dosfstools parted gptfdisk lvm2 mdadm \
+        debootstrap coreutils curl ca-certificates bash tar gzip xz \
+        efibootmgr
+    kernel="$root/boot/vmlinuz-lts"
+    [[ -s $kernel && -d "$root/lib/modules" ]] || nr_die 'Alpine kernel and modules were not installed'
+    install -m 600 "$kernel" "$NR_BOOT/vmlinuz-lts"
+    # Move all workspace-only package caches out of bootable image.
+    rm -rf "$root/var/cache/apk"/*
+    mkdir -p "$root/usr/local/sbin" "$root/root/.ssh" "$root/etc/nokvm-rescue" "$root/etc/ssh" "$root/run" "$root/tmp"
+    install -m 755 "$HERE/rescue/init" "$root/init"
+    install -m 755 "$HERE/rescue/network" "$root/usr/local/sbin/nokvm-rescue-network"
+    install -m 755 "$HERE/rescue/dhcp-hook" "$root/usr/local/sbin/nokvm-dhcp-hook"
+    install -m 755 "$HERE/rescue/verify" "$root/usr/local/sbin/nokvm-rescue"
+    install -m 755 "$HERE/bin/nokvm-reinstall" "$root/usr/local/sbin/nokvm-reinstall"
+    mkdir -p "$root/usr/local/lib/nokvm" "$root/usr/local/lib/nokvm/targets"
+    cp -a "$HERE/lib/"*.sh "$root/usr/local/lib/nokvm/"
+    cp -a "$HERE/targets/"*.sh "$root/usr/local/lib/nokvm/targets/"
+    printf '%s\n' "NR_NETWORK='$NR_MODE'" "NR_MAC='$NR_MAC'" \
+        "NR_ADDRESS='$NR_ADDRESS'" "NR_GATEWAY='$NR_GATEWAY'" "NR_DNS='$NR_DNS'" \
+        > "$root/etc/nokvm-rescue/network.conf"
+    install -m 600 "$NR_KEY" "$root/root/.ssh/authorized_keys"
+    chmod 700 "$root/root" "$root/root/.ssh"
+    cat > "$root/etc/ssh/sshd_config" <<'SSHCFG'
+Port 22
+AddressFamily inet
+HostKey /etc/ssh/ssh_host_ed25519_key
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PermitEmptyPasswords no
+AllowTcpForwarding no
+X11Forwarding no
+AllowAgentForwarding no
+UsePAM no
+Subsystem sftp internal-sftp
+SSHCFG
+    ssh-keygen -q -t ed25519 -N '' -f "$root/etc/ssh/ssh_host_ed25519_key"
+    ssh-keygen -lf "$root/etc/ssh/ssh_host_ed25519_key.pub" > "$NR_WORK/rescue-hostkey-fingerprint.txt"
+    cp "$root/etc/ssh/ssh_host_ed25519_key.pub" "$NR_WORK/rescue-hostkey.pub"
+    # Root must not be locked: a random unusable password hash, with password SSH disabled.
+    local random passhash
+    random=$(openssl rand -hex 32)
+    passhash=$(printf '%s' "$random" | openssl passwd -6 -stdin)
+    unset random
+    sed -i "s|^root:[^:]*:|root:${passhash}:|" "$root/etc/shadow"
+    chmod 600 "$root/etc/shadow"
+    # Never bundle old host mounts, OS secrets, or the downloaded tarball.
+    # cpio's newc format is supported by the Linux kernel initramfs unpacker.
+    (cd "$root" && find . -print0 | cpio --null --quiet -o -H newc | gzip -1 > "$NR_BOOT/initramfs-rescue.gz")
+    nr_require sha256sum
+    (cd "$NR_BOOT" && sha256sum vmlinuz-lts initramfs-rescue.gz) > "$NR_WORK/boot.sha256"
+    size=$(stat -c '%s' "$NR_BOOT/initramfs-rescue.gz")
+    total=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
+    mib=$((size / 1048576))
+    (( total > size/1024 * 3 )) || nr_die 'Too little RAM for the generated rescue image (need > 3x its compressed size)'
+    nr_log "Rescue initramfs: ${mib} MiB compressed. Verify full RAM headroom manually."
+}
+
+prepare() {
+    check_host
+    build_alpine
+    nr_boot_install_entry 'nokvm-rescue' "$NR_ID" 'vmlinuz-lts' 'initramfs-rescue.gz' 'rdinit=/init' "$NR_MARKER"
+    {
+        printf 'version=%q\n' "$NR_VERSION"
+        printf 'mode=%q\n' "$NR_MODE"
+        printf 'mac=%q\n' "$NR_MAC"
+        printf 'expected_ip=%q\n' "${NR_ADDRESS%/*}"
+        printf 'prepared_at=%q\n' "$(date -u +%FT%TZ)"
+    } > "$NR_STATE"
+    nr_log 'PREPARED: nothing rebooted or partitioned. Read host key fingerprint and review status before arm.'
+    cat "$NR_WORK/rescue-hostkey-fingerprint.txt"
+}
+status() {
+    nr_root
+    printf 'Rescue prepared: %s\n' "$([[ -f $NR_STATE ]] && echo yes || echo no)"
+    printf 'Rescue kernel: %s\n' "$([[ -s $NR_BOOT/vmlinuz-lts ]] && echo yes || echo no)"
+    printf 'Rescue initramfs: %s\n' "$([[ -s $NR_BOOT/initramfs-rescue.gz ]] && echo yes || echo no)"
+    if [[ -f $NR_WORK/rescue-hostkey-fingerprint.txt ]]; then
+        printf 'SSH host key: '; cat "$NR_WORK/rescue-hostkey-fingerprint.txt"
+    fi
+    local envcmd=$(nr_boot_cli env)
+    "$envcmd" - list || :
+}
+arm() {
+    nr_root
+    [[ -r $NR_STATE && -r $NR_WORK/boot.sha256 ]] || nr_die 'Rescue not prepared'
+    [[ $(nr_boot_secureboot) != enabled || $NR_ALLOW_SB == 1 ]] || nr_die 'Secure Boot enabled'
+    [[ $NR_OVERRIDE_GRUB == 1 ]] || nr_boot_grubenv_safe || nr_die 'Unsafe GRUB environment'
+    (cd "$NR_BOOT" && sha256sum -c "$NR_WORK/boot.sha256") || nr_die 'Boot files changed'
+    nr_boot_arm "$NR_ID" "$(nr_boot_cfg)"
+    nr_log 'ARMED (one-shot only). Reboot manually only after reviewing the hardware and SSH details.'
+}
+cleanup() {
+    nr_root
+    local file=/etc/grub.d/40_custom cfg tmp
+    nr_boot_disarm
+    if [[ -f $file ]]; then
+        tmp=$(mktemp "${file}.XXXXXXXX")
+        awk -v b="# BEGIN $NR_MARKER" -v e="# END $NR_MARKER" \
+            '$0==b {skip=1;next} $0==e {skip=0;next} !skip {print}' "$file" > "$tmp"
+        chmod --reference="$file" "$tmp"
+        mv "$tmp" "$file"
+        cfg=$(nr_boot_cfg)
+        nr_boot_generate "$cfg"
+    fi
+    rm -rf -- "$NR_BOOT" "$NR_WORK"
+    nr_log 'Removed only nokvm-rescue files and managed GRUB entry'
+}
+case $cmd in
+    check) check_host;;
+    prepare) prepare;;
+    status) status;;
+    arm) arm;;
+    disarm) nr_root; nr_boot_disarm;;
+    cleanup) cleanup;;
+    help|-h|--help) usage;;
+    *) usage; exit 2;;
+esac

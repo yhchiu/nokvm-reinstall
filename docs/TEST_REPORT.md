@@ -1,8 +1,10 @@
-# Test report — 2026-11-10
+# Test report — 2026-11-11
 
 Base commit: `98f88c22311f78f674eb950582abcc25fa15e780`.
-The results below include the rescue-build and Debian install fixes committed
-after that revision. They are not a production-ready claim.
+HEAD when `git fsck --full` was re-run: `42788bd6a80e328838cada28cff0e7394d609a03`.
+`git fsck --full` exited 0 and printed no errors.
+This tree is not production-ready. A blank cell is not a pass; every missing
+run is written as **未測**.
 
 ## Host
 
@@ -10,44 +12,70 @@ Disposable test machine `lab-bios-host`, Debian 12 (bookworm), kernel
 `6.1.0-23-amd64`, QEMU 7.2 with KVM. The only physical disk is `sda`
 (ST500NM0011, WWN `<redacted-wwn>`). It was not partitioned, formatted, or
 used as an install target. GRUB `next_entry` was left unset, and `uname -r`
-stayed `6.1.0-23-amd64` (the host was not rebooted).
+stayed `6.1.0-23-amd64` (the host was not rebooted). This machine has no
+`/sys/firmware/efi`, so UEFI evidence can only come from QEMU/OVMF.
 
 KVM was enabled only by a host-local `PATH` wrapper around
 `qemu-system-x86_64`. That wrapper is not part of this repository.
 
-## Executed
+Recovery if a later physical test destroys this host: reinstall remotely.
+Keep the rescue hashes below and the disk WWN. Do not assume SSH still works
+after `sda` is overwritten, kexec, or live takeover.
+
+## Unit checks
 
 - `make check`: **27 Python tests passed**. `bash -n`, `sh -n`, and ShellCheck
   (`-S error`) also passed on that host.
-- `rescue prepare --network dhcp` built an Alpine 3.24.4 RAM image. apk-tools
-  3 reported five `fchmodat2` permission warnings on this 6.1 kernel; the
-  build restored those five special modes and continued. Boot files:
+- `rescue prepare --network dhcp` built Alpine 3.24.4. apk-tools 3 reported
+  five `fchmodat2` permission warnings; the build restored those five modes.
 
-  - `vmlinuz-lts` `3504e27e6802231fed95f12e46998e73bfe1653a8ca682d448cdc559bbfc6e3e` (14611456 bytes)
-  - `initramfs-rescue.gz` `0e644405926c9219c601b6805bb1995aeec111e94138d09d1a235e466c7cbd26` (171068632 bytes)
+| File | SHA256 | Bytes |
+| --- | --- | --- |
+| `vmlinuz-lts` | `3504e27e6802231fed95f12e46998e73bfe1653a8ca682d448cdc559bbfc6e3e` | 14611456 |
+| `initramfs-rescue.gz` | `0e644405926c9219c601b6805bb1995aeec111e94138d09d1a235e466c7cbd26` | 171068632 |
 
-- `NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK tests/qemu-install-e2e.sh debian13`
-  installed Debian 13 onto a new 12 GB qcow2 (virtio disk, SeaBIOS, e1000).
-  The installer VM was synced and unmounted before QEMU was stopped. First
-  boot reported:
+## Install and entry matrix
 
-  - `PRETTY_NAME="Debian GNU/Linux 13 (trixie)"`
-  - `default via 10.0.2.2 dev eth0`
-  - `ssh` is `active`
-  - `QEMU full-install E2E PASS: debian13`
+Command for a QEMU install, once a DHCP rescue is prepared:
 
-  The target initramfs build did not warn that `fsck.ext4` was missing.
-  A separate probe with Debian GRUB 2.12-9+deb13u2 read an ext4 filesystem
-  created by Alpine mke2fs 1.47.4 with its default features, including
-  `orphan_file` and `metadata_csum_seed`.
+```bash
+NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK \
+  tests/qemu-install-e2e.sh DISTRO /path/to/private_key
+```
 
-## Not executed
+The script uses a new 12 GB qcow2 only. It syncs and unmounts the guest
+filesystem before stopping the installer VM. First boot must show
+`/etc/os-release`, an IPv4 default route, an active SSH service, and
+`DNS_OK` from `getent ahostsv4` of that distro's mirror. The Debian 13 row
+below was recorded before `DNS_OK` was required.
 
-- UEFI/OVMF rescue or install boot.
-- Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 first boot.
-- Proxmox package install and bridge apply/rollback.
-- `kexec execute` and live PID 1 takeover.
-- Reboot of the physical host into the staged rescue, or any install onto `sda`.
+| Distro | Firmware | Network | Where | Result | Log |
+| --- | --- | --- | --- | --- | --- |
+| Debian 13 | BIOS | DHCP | QEMU virtio/e1000 | Pass: trixie, `default via 10.0.2.2 dev eth0`, `ssh` active. First-boot DNS **未測** | host `/root/qemu-debian13.log` (not in git) |
+| Debian 13 | UEFI | DHCP | QEMU | **未測** | |
+| Ubuntu 24.04 | BIOS | DHCP | QEMU | **未測** | |
+| Ubuntu 24.04 | UEFI | DHCP | QEMU | **未測** | |
+| AlmaLinux 9 | BIOS | DHCP | QEMU | **未測** | |
+| AlmaLinux 9 | UEFI | DHCP | QEMU | **未測** | |
+| Rocky Linux 9 | BIOS | DHCP | QEMU | **未測** | |
+| Rocky Linux 9 | UEFI | DHCP | QEMU | **未測** | |
+| Alpine rescue | BIOS | DHCP | QEMU | Pass: key-only SSH during the Debian install run | same install log |
+| Alpine rescue | BIOS | static | QEMU | **未測** | |
+| Alpine rescue | UEFI | DHCP | QEMU | **未測** | |
+| Alpine rescue | BIOS | DHCP | physical GRUB one-shot | **未測** | |
+| Alpine rescue | BIOS | static | physical | **未測** | |
+| Debian 13 | BIOS | DHCP | physical `sda` | **未測** | |
+| Proxmox VE 9 bridge | n/a | DHCP | QEMU | **未測** | |
+| kexec execute | n/a | DHCP | QEMU | **未測** | |
+| kexec execute | n/a | DHCP | physical | **未測** | |
+| live takeover | n/a | n/a | QEMU | **未測** | |
+| live takeover | n/a | n/a | physical | **未測** | |
+| `debian13-remote-install.sh` | BIOS | DHCP | QEMU | **未測** | |
 
-`make check` guards regressions. It does not show that the remaining install
-paths boot.
+A separate probe showed Debian GRUB 2.12-9+deb13u2 can read ext4 created by
+Alpine mke2fs 1.47.4 with default features, including `orphan_file` and
+`metadata_csum_seed`. The Debian target initramfs build did not warn that
+`fsck.ext4` was missing.
+
+`make check` does not show that an untested row boots. kexec does not have
+GRUB's one-shot rollback. Live takeover stays experimental.

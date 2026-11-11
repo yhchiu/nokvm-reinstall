@@ -7,6 +7,12 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TARGET=${1:-}
 KEY=${2:-}
 case $TARGET in debian13|ubuntu2404|almalinux9|rocky9) ;; *) echo 'Usage: tests/qemu-install-e2e.sh {debian13|ubuntu2404|almalinux9|rocky9} /path/to/private_key' >&2; exit 2;; esac
+case $TARGET in
+  debian13) DNS_HOST=deb.debian.org;;
+  ubuntu2404) DNS_HOST=archive.ubuntu.com;;
+  almalinux9) DNS_HOST=repo.almalinux.org;;
+  rocky9) DNS_HOST=dl.rockylinux.org;;
+esac
 [[ ${NOKVM_RUN_QEMU_E2E:-} == 'YES_ON_EPHEMERAL_DISK' ]] || {
   echo 'Set NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK to opt in' >&2; exit 2;
 }
@@ -94,7 +100,8 @@ PID=$!
 : > "$TMP/known_hosts"
 for n in $(seq 1 120); do
   if ssh-keyscan -p "$PORT" -T 2 -t ed25519 127.0.0.1 > "$TMP/known_hosts" 2>/dev/null &&
-     [[ -s $TMP/known_hosts ]] && ssh_vm 'cat /etc/os-release; ip -4 route; systemctl is-active ssh || systemctl is-active sshd' > "$TMP/installed.out" 2>/dev/null; then
+     [[ -s $TMP/known_hosts ]] && ssh_vm "set -e; cat /etc/os-release; ip -4 route; systemctl is-active ssh || systemctl is-active sshd; getent ahostsv4 ${DNS_HOST} >/dev/null; echo DNS_OK" > "$TMP/installed.out" 2>/dev/null &&
+     grep -qx 'DNS_OK' "$TMP/installed.out"; then
       cat "$TMP/installed.out"
       echo "QEMU full-install E2E PASS: $TARGET"
       exit 0

@@ -136,6 +136,8 @@ class ExtendedTests(unittest.TestCase):
         self.assertIn('e2fsprogs', installer)
         e2e = (ROOT / 'tests/qemu-install-e2e.sh').read_text()
         self.assertIn('sync && umount /mnt/target && sync', e2e)
+        self.assertIn('getent ahostsv4 ${DNS_HOST}', e2e)
+        self.assertIn("grep -qx 'DNS_OK'", e2e)
 
     def test_apk_special_mode_fallback_is_exact(self):
         with tempfile.TemporaryDirectory() as d:

@@ -204,12 +204,13 @@ build_alpine() {
     # linux-firmware-none satisfies linux-lts' virtual firmware dependency without
     # packing every firmware blob into the initramfs. e1000, igb, and virtio do
     # not need those blobs; a NIC that does will fail the later boot test.
+    # zstd is required to unpack Ubuntu 24.04 packages during debootstrap.
     local apk_log=$NR_WORK/apk-add.log apk_rc
     set +e
     chroot "$root" /sbin/apk --no-cache add \
         alpine-base linux-firmware-none linux-lts openssh iproute2 kmod util-linux \
         e2fsprogs dosfstools parted gptfdisk lvm2 mdadm \
-        debootstrap coreutils curl ca-certificates bash tar gzip xz \
+        debootstrap coreutils curl ca-certificates bash tar gzip xz zstd \
         efibootmgr openssl >"$apk_log" 2>&1
     apk_rc=$?
     set -e

@@ -47,6 +47,12 @@ class ExtendedTests(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn('digest is mandatory', r.stderr)
             self.assertFalse((Path(d)/'runtime.tar').exists())
+            pinned = 'a' * 64
+            r = run(str(ROOT / 'tools/build-rpm-runtime.sh'), '--distro', 'rocky9',
+                    '--image', f'example.com/evil@sha256:{pinned}',
+                    '--output', str(Path(d)/'runtime.tar'))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('official library/rockylinux repository', r.stderr)
 
     def test_rpm_repo_package_gpgcheck_guard(self):
         with tempfile.TemporaryDirectory() as d:
@@ -129,11 +135,13 @@ class ExtendedTests(unittest.TestCase):
         self.assertIn('stage_rpm_runtime "$root"', source)
         self.assertIn('linux-firmware-none', source)
         self.assertIn('efibootmgr openssl', source)
+        self.assertIn('gzip xz zstd', source)
         installer = (ROOT / 'targets/installer.sh').read_text()
         self.assertIn('Acquire::ForceIPv4=true', installer)
         self.assertIn('Acquire::Queue-Mode=access', installer)
         self.assertIn('install -m 644 /etc/resolv.conf', installer)
         self.assertIn('e2fsprogs', installer)
+        self.assertIn('main universe', installer)
         self.assertIn('mount --bind /sys/firmware/efi/efivars', installer)
         self.assertIn('grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable', installer)
         e2e = (ROOT / 'tests/qemu-install-e2e.sh').read_text()

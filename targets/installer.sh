@@ -174,6 +174,11 @@ bootstrap() {
     nr_confirm "BOOTSTRAP $DISTRO $source" || nr_die 'Confirmation declined'
     nr_log "Bootstrapping $DISTRO on $source (no partitioning/formatting)"
     debootstrap --arch amd64 --variant=minbase "$release" "$ROOT_DIR" "$mirror"
+    # Ubuntu keeps ifupdown in universe. The interfaces file written below
+    # needs that package, and debootstrap enables main only.
+    if [[ $DISTRO == ubuntu2404 ]]; then
+        printf 'deb %s %s main universe\n' "$mirror" "$release" > "$ROOT_DIR/etc/apt/sources.list"
+    fi
     trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
     prepare_target_mounts "$ROOT_DIR"
     rm -f -- "$ROOT_DIR/etc/resolv.conf"

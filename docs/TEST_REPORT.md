@@ -107,5 +107,6 @@ runs, `/boot/grub/grub.cfg` was still
 | UEFI `initramfs-rescue.gz` | `c130b0be3c25931416c07301af9bac3dcf554d0be77bb5fa0d1abec98a75a66b` | 171072000 |
 
 `git fsck --full` was clean (no output, exit 0) at
-`fded9d2ecb0043f52ae4d4eb45c2f40a7ea6522f` before these results were recorded.
+`fded9d2ecb0043f52ae4d4eb45c2f40a7ea6522f` before these results were recorded,
+and again at `895ba0af54a330a7014d01abed2efc9933556d1c`.
 The physical host is still Debian 12, kernel `6.1.0-23-amd64`.

@@ -1,12 +1,13 @@
 # nokvm-reinstall
 
 > **Development status (2026-11-11):** The original Debian 13 installer path
-> is preserved. An experimental RAM rescue has completed a QEMU BIOS Debian
-> 13 install and a QEMU UEFI Debian 13 install through first-boot SSH.
-> Static-IP rescue SSH, a bad boot checksum, low RAM, a wrong-disk finalize,
-> and GRUB one-shot consumption were also checked in QEMU. Ubuntu 24.04,
-> AlmaLinux 9, Rocky Linux 9, Proxmox bridge rollback, kexec, and live
-> takeover have not passed that check. See
+> is preserved. An experimental RAM rescue has completed QEMU BIOS installs
+> of Debian 13, Ubuntu 24.04, AlmaLinux 9.8, and Rocky Linux 9.8 through
+> first-boot SSH and DNS on both BIOS and UEFI. Static-IP rescue SSH, a
+> bad boot checksum, low RAM, a wrong-disk finalize, an interrupted
+> install, and GRUB one-shot consumption were also checked in QEMU.
+> Proxmox bridge rollback, kexec, and live takeover have not passed that
+> check. See
 > [Implementation status](docs/IMPLEMENTATION.md) and
 > [test report](docs/TEST_REPORT.md). This tree is not production-ready.
 

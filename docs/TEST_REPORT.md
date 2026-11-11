@@ -24,7 +24,7 @@ after `sda` is overwritten, kexec, or live takeover.
 
 ## Unit checks
 
-- `make check`: **27 Python tests passed**. `bash -n`, `sh -n`, and ShellCheck
+- `make check`: **28 Python tests passed**. `bash -n`, `sh -n`, and ShellCheck
   (`-S error`) also passed on that host.
 - `rescue prepare --network dhcp` built Alpine 3.24.4. apk-tools 3 reported
   five `fchmodat2` permission warnings; the build restored those five modes.
@@ -46,19 +46,18 @@ NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK \
 The script uses a new 12 GB qcow2 only. It syncs and unmounts the guest
 filesystem before stopping the installer VM. First boot must show
 `/etc/os-release`, an IPv4 default route, an active SSH service, and
-`DNS_OK` from `getent ahostsv4` of that distro's mirror. The Debian 13 row
-below was recorded before `DNS_OK` was required.
+`DNS_OK` from `getent ahostsv4` of that distro's mirror.
 
 | Distro | Firmware | Network | Where | Result | Log |
 | --- | --- | --- | --- | --- | --- |
-| Debian 13 | BIOS | DHCP | QEMU virtio/e1000 | Pass: trixie, `default via 10.0.2.2 dev eth0`, `ssh` active. First-boot DNS **未測** | host `/root/qemu-debian13.log` (not in git) |
+| Debian 13 | BIOS | DHCP | QEMU virtio/e1000 | Pass: trixie, `default via 10.0.2.2 dev eth0`, `ssh` active, `DNS_OK`. Repeated after the interrupt test | host `/root/nokvm-debian-bios.log`, `/root/nokvm-interrupt.log` (not in git) |
 | Debian 13 | UEFI | DHCP | QEMU OVMF/virtio/e1000 | Pass: trixie, `default via 10.0.2.2 dev eth0`, `ssh` active, `DNS_OK` | host `/root/nokvm-uefi-debian.log` (not in git) |
-| Ubuntu 24.04 | BIOS | DHCP | QEMU | **未測** | |
-| Ubuntu 24.04 | UEFI | DHCP | QEMU | **未測** | |
-| AlmaLinux 9 | BIOS | DHCP | QEMU | **未測** | |
-| AlmaLinux 9 | UEFI | DHCP | QEMU | **未測** | |
-| Rocky Linux 9 | BIOS | DHCP | QEMU | **未測** | |
-| Rocky Linux 9 | UEFI | DHCP | QEMU | **未測** | |
+| Ubuntu 24.04 | BIOS | DHCP | QEMU virtio/e1000 | Pass: `Ubuntu 24.04 LTS` noble, `default via 10.0.2.2 dev eth0`, `ssh` active, `DNS_OK` | host `/root/nokvm-ubuntu-bios.log` (not in git) |
+| Ubuntu 24.04 | UEFI | DHCP | QEMU OVMF/virtio/e1000 | Pass: `Ubuntu 24.04 LTS` noble, `DNS_OK`. Used the zstd side-build rescue, not `/boot/nokvm-rescue` | host `/root/nokvm-uefi-rest.log` (not in git) |
+| AlmaLinux 9.8 | BIOS | DHCP | QEMU virtio/e1000 | Pass: `AlmaLinux 9.8 (Olive Jaguar)`, `default via 10.0.2.2 dev eth0`, `sshd` active, `DNS_OK` | host `/root/nokvm-alma-bios.log` (not in git) |
+| AlmaLinux 9.8 | UEFI | DHCP | QEMU OVMF/virtio/e1000 | Pass: `AlmaLinux 9.8 (Olive Jaguar)`, `default via 10.0.2.2 dev eth0`, `sshd` active, `DNS_OK` | host `/root/nokvm-rpm-uefi.log` (not in git) |
+| Rocky Linux 9.8 | BIOS | DHCP | QEMU virtio/e1000 | Pass: `Rocky Linux 9.8 (Blue Onyx)`, `default via 10.0.2.2 dev eth0`, `sshd` active, `DNS_OK` | host `/root/nokvm-rocky-bios.log` (not in git) |
+| Rocky Linux 9.8 | UEFI | DHCP | QEMU OVMF/virtio/e1000 | Pass: `Rocky Linux 9.8 (Blue Onyx)`, `default via 10.0.2.2 dev eth0`, `sshd` active, `DNS_OK` | host `/root/nokvm-rpm-uefi.log` (not in git) |
 | Alpine rescue | BIOS | DHCP | QEMU | Pass: key-only SSH during the Debian install run | same install log |
 | Alpine rescue | BIOS | static | QEMU | Pass: `10.0.2.15/24`, gateway `10.0.2.2`, one global IPv4, one default route, MAC `02:00:00:00:00:01`. `arm` refused. Host GRUB unchanged | host `/root/nokvm-static-ssh.log` (not in git) |
 | Alpine rescue | UEFI | DHCP | QEMU | Pass: OVMF ESP boot and key-only SSH during the Debian 13 UEFI install | host `/root/nokvm-uefi-debian.log` (not in git) |
@@ -70,12 +69,21 @@ below was recorded before `DNS_OK` was required.
 | kexec execute | n/a | DHCP | physical | **未測** | |
 | live takeover | n/a | n/a | QEMU | **未測** | |
 | live takeover | n/a | n/a | physical | **未測** | |
-| `debian13-remote-install.sh` | BIOS | DHCP | QEMU | **未測** | |
+| `debian13-remote-install.sh` | BIOS | DHCP | QEMU copy of the Debian 13 disk | Pass: `prepare --network dhcp`, one-shot armed, installer SSH authenticated, reset, original trixie returned, `NEXT_ENTRY_CLEAR`, source qcow unchanged | host `/root/nokvm-distro-rest.log` (not in git) |
 
 A separate probe showed Debian GRUB 2.12-9+deb13u2 can read ext4 created by
 Alpine mke2fs 1.47.4 with default features, including `orphan_file` and
 `metadata_csum_seed`. The Debian target initramfs build did not warn that
 `fsck.ext4` was missing.
+
+AlmaLinux and Rocky UEFI first failed in a dracut emergency shell:
+`systemd-fsck` rejected that same ext4 feature set. The passing runs
+formatted the root with `mkfs.ext4 -O ^orphan_file,^metadata_csum_seed`.
+OVMF also dropped the NVRAM boot entry after the rescue disk was removed,
+so finalize copies signed shim and GRUB to `EFI/BOOT` with a small
+`grub.cfg` that finds the root UUID. The ESP fstab line uses `nofail`.
+`tests/qemu-install-e2e.sh` copies the current `targets/installer.sh` and
+`targets/rpm.sh` into the running rescue before bootstrap.
 
 `make check` does not show that an untested row boots. kexec does not have
 GRUB's one-shot rollback. Live takeover stays experimental.
@@ -105,6 +113,31 @@ runs, `/boot/grub/grub.cfg` was still
 | static `vmlinuz-lts` | `f1a98c494ca3e640bda504c1cf56cf2f7191ab6b7842a96b30b8a47fae5e6375` | 14611456 |
 | static `initramfs-rescue.gz` | `99eefbdf4c883700cec27a3fafec9dc6199db26e1df9a2a0ed13e9648003c3d9` | 171072682 |
 | UEFI `initramfs-rescue.gz` | `c130b0be3c25931416c07301af9bac3dcf554d0be77bb5fa0d1abec98a75a66b` | 171072000 |
+| AlmaLinux runtime `vmlinuz-lts` | `f1a98c494ca3e640bda504c1cf56cf2f7191ab6b7842a96b30b8a47fae5e6375` | 14611456 |
+| AlmaLinux runtime `initramfs-rescue.gz` | `cafaf5df837cda4bc8a40abc32d58ccc28effec6331432652062d042eed1bd13` | 249960038 |
+| Rocky runtime `vmlinuz-lts` | `f1a98c494ca3e640bda504c1cf56cf2f7191ab6b7842a96b30b8a47fae5e6375` | 14611456 |
+| Rocky runtime `initramfs-rescue.gz` | `29c11cdc7f32917d2ecc2f045a74d84f872a79931e4c3f296c5aa12cd7019aba` | 243114765 |
+| Ubuntu side-build `vmlinuz-lts` | `f1a98c494ca3e640bda504c1cf56cf2f7191ab6b7842a96b30b8a47fae5e6375` | 14611456 |
+| Ubuntu side-build `initramfs-rescue.gz` | `4e6c735106e1adc2ae6dee43f56559b97c1cf5a87e6d9215f97a80410d19e71f` | 171211805 |
+
+The AlmaLinux and Rocky rescues are side builds. They embed an OCI runtime
+tar whose SHA256 was checked by `tools/build-rpm-runtime.sh` against the
+digest on the official image page. AlmaLinux tar
+`827e6924f3c174380831fd0034c2a168bd0b43a94f0c81c26002be522cfbc7ab`
+(image `docker.io/library/almalinux@sha256:465a5007813f19b5ac8a88cd161f3d8dcc6b1958e0c03c31f7c9a1b079d0a7da`).
+Rocky tar
+`4f4d6b74c33128a4548ea96d93a18b987cf0bdc57c64e6159779fecf054c1195`
+(image `docker.io/library/rockylinux@sha256:d644d203142cd5b54ad2a83a203e1dee68af2229f8fe32f52a30c6e1d3c3a9e0`).
+Both compressed images fit in the host's RAM and were booted. Host GRUB was
+not modified.
+
+## Interrupted install
+
+`NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK tests/qemu-interrupt.sh` killed the
+Debian installer VM after `debootstrap` had started and before it finished.
+The partial qcow2 did not accept SSH (`INTERRUPT_NOT_INSTALLED`). A new disk
+then completed Debian 13 BIOS with `DNS_OK` (`DEBIAN_RERUN_PASS`). Log:
+`/root/nokvm-interrupt.log` (not in git).
 
 `git fsck --full` was clean (no output, exit 0) at
 `fded9d2ecb0043f52ae4d4eb45c2f40a7ea6522f` before these results were recorded,

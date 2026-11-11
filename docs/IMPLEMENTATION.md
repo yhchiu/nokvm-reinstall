@@ -117,8 +117,12 @@ virtio qcow2, then a first boot with a default route and `ssh` active. On
 2026-11-11 the same host completed that install with `NOKVM_FIRMWARE=uefi`
 through `DNS_OK`, plus a side-build static rescue and the failure-injection
 script. The host's physical disk was not modified and the host was not
-rebooted. Ubuntu 24.04, AlmaLinux 9, Rocky Linux 9, Proxmox, kexec, and live
-takeover have not had that boot check. See `docs/TEST_REPORT.md`.
+rebooted. Ubuntu 24.04, AlmaLinux 9.8, and Rocky Linux 9.8 have since passed
+the same BIOS and UEFI DHCP first-boot check, including DNS. An install
+killed during `debootstrap` did not boot, and the original
+`debian13-remote-install.sh` one-shot was consumed inside a disposable
+Debian VM. Proxmox, kexec, and live takeover have not had that boot check.
+See `docs/TEST_REPORT.md`.
 
 ### Release gate
 

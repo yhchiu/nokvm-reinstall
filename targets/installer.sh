@@ -123,10 +123,17 @@ prepare_target_mounts() {
     fi
 }
 cleanup_target_mounts() {
-    local dir=$1 path
-    for path in sys/firmware/efi/efivars sys proc dev/pts dev; do
+    local dir=$1 path mounts
+    for path in sys/firmware/efi/efivars run sys proc dev/pts dev; do
         if mountpoint -q "$dir/$path"; then umount "$dir/$path" || nr_warn "Could not unmount $dir/$path"; fi
     done
+    # os-prober and dracut can leave extra mounts. Do not unmount dir itself.
+    if command -v findmnt >/dev/null; then
+        mounts=$(findmnt -rn -o TARGET | awk -v p="$dir/" 'index($0, p)==1 { print length($0), $0 }' | sort -nr | cut -d' ' -f2-)
+        for path in $mounts; do
+            umount "$path" || nr_warn "Could not unmount $path"
+        done
+    fi
 }
 
 # The rescue only configures IPv4. Debian apt follows AAAA answers first, which
@@ -265,7 +272,9 @@ verify() {
     printf 'OS: '; grep '^PRETTY_NAME=' "$ROOT_DIR/etc/os-release" || :
     printf 'Root partition: '; findmnt -rn -M "$ROOT_DIR" -o SOURCE
     printf 'Kernel files:\n'; ls -l "$ROOT_DIR"/boot/vmlinuz* 2>/dev/null || :
-    printf 'Initramfs files:\n'; ls -l "$ROOT_DIR"/boot/initrd.img* 2>/dev/null || :
+    printf 'Initramfs files:\n'
+    ls -l "$ROOT_DIR"/boot/initrd.img* 2>/dev/null || :
+    ls -l "$ROOT_DIR"/boot/initramfs-*.img 2>/dev/null || :
     printf 'Network:\n'; cat "$ROOT_DIR/etc/network/interfaces" 2>/dev/null || :
     printf 'Authorized keys: '; [[ -s $ROOT_DIR/root/.ssh/authorized_keys ]] && echo present || echo MISSING
     printf 'GRUB config: '; [[ -s $ROOT_DIR/boot/grub/grub.cfg || -s $ROOT_DIR/boot/grub2/grub.cfg ]] && echo present || echo MISSING

@@ -89,8 +89,9 @@ build_esp() {
   command -v parted >/dev/null || { echo 'parted is required for UEFI rescue boot' >&2; exit 1; }
   [[ -d /usr/lib/grub/x86_64-efi ]] || { echo 'Install grub-efi-amd64-bin for UEFI rescue boot' >&2; exit 1; }
   ESP=$TMP/rescue-esp.img
-  # The packed rescue is about 170 MiB, so the old 128 MiB image cannot hold it.
-  truncate -s 384M "$ESP"
+  # Debian rescue is about 170 MiB. An RPM runtime rescue is about 240 MiB,
+  # so the ESP must be larger than the old 128 MiB image.
+  truncate -s 512M "$ESP"
   parted -s "$ESP" mklabel gpt mkpart ESP fat32 1MiB 100% set 1 esp on
   ESP_LOOP=$(losetup -fP --show "$ESP")
   size=$(blockdev --getsize64 "$ESP_LOOP")
@@ -125,7 +126,7 @@ net_args() {
 start_rescue() {
   if [[ $FIRMWARE == bios ]]; then
     # shellcheck disable=SC2046
-    qemu-system-x86_64 -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot -kernel "$BOOT/vmlinuz-lts" \
+    qemu-system-x86_64 -cpu host -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot -kernel "$BOOT/vmlinuz-lts" \
       -initrd "$BOOT/initramfs-rescue.gz" -append 'console=ttyS0 rdinit=/init' \
       $(net_args) \
       -drive "file=$DISK,if=virtio,format=qcow2" >"$TMP/qemu.log" 2>&1 &
@@ -135,7 +136,7 @@ start_rescue() {
     # Target disk is attached first so the guest sees it as /dev/vda.
     # bootindex is a device property; QEMU 7.2 rejects it on -drive.
     # shellcheck disable=SC2046
-    qemu-system-x86_64 -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot \
+    qemu-system-x86_64 -cpu host -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot \
       -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE" \
       -drive "if=pflash,format=raw,unit=1,file=$TMP/ovmf_vars.fd" \
       $(net_args) \
@@ -147,14 +148,16 @@ start_rescue() {
   PID=$!
 }
 start_installed() {
+  # EL9 touches /.autorelabel and reboots before SSH starts. -no-reboot would
+  # exit QEMU at that point and the test would treat a good install as failed.
   if [[ $FIRMWARE == bios ]]; then
     # shellcheck disable=SC2046
-    qemu-system-x86_64 -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot -boot order=c \
+    qemu-system-x86_64 -cpu host -m "${NOKVM_QEMU_MEM:-4096}" -nographic -boot order=c \
       $(net_args) \
       -drive "file=$DISK,if=virtio,format=qcow2" >"$TMP/qemu.log" 2>&1 &
   else
     # shellcheck disable=SC2046
-    qemu-system-x86_64 -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot \
+    qemu-system-x86_64 -cpu host -m "${NOKVM_QEMU_MEM:-4096}" -nographic \
       -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE" \
       -drive "if=pflash,format=raw,unit=1,file=$TMP/ovmf_vars.fd" \
       $(net_args) \
@@ -171,13 +174,21 @@ wait_ssh
 MIRROR_OUT=$(ssh_vm "printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf; echo RESCUE_RESOLV; cat /etc/resolv.conf; wget -q -O /dev/null --timeout=20 ${MIRROR_URL} && echo MIRROR_OK || echo MIRROR_FAIL")
 printf '%s\n' "$MIRROR_OUT"
 grep -q 'MIRROR_OK' <<< "$MIRROR_OUT" || { echo 'Mirror probe failed' >&2; exit 1; }
+# Rescue prepare freezes installer scripts inside the initramfs. Copy the
+# current tree over them so this run tests the scripts in the repository.
+scp -P "$PORT" -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+  -o "UserKnownHostsFile=$TMP/known_hosts" \
+  "$ROOT/targets/installer.sh" "$ROOT/targets/rpm.sh" \
+  root@127.0.0.1:/usr/local/lib/nokvm/targets/
+ssh_vm 'chmod 755 /usr/local/lib/nokvm/targets/installer.sh'
+echo SCRIPT_OVERLAY_OK
 # All destructive operations below execute INSIDE the isolated VM on /dev/vda.
 # The only install target is the qcow2 created above. A UEFI rescue ESP, when
 # present, is a second virtio disk and is not formatted by these commands.
 if [[ $FIRMWARE == bios ]]; then
   ssh_vm 'test -b /dev/vda && ! lsblk -no MOUNTPOINT /dev/vda | grep -q / && \
     parted -s /dev/vda mklabel msdos mkpart primary ext4 1MiB 100% && \
-    mkfs.ext4 -F /dev/vda1 && mkdir -p /mnt/target && mount /dev/vda1 /mnt/target'
+    mkfs.ext4 -F -O ^orphan_file,^metadata_csum_seed /dev/vda1 && mkdir -p /mnt/target && mount /dev/vda1 /mnt/target'
 else
   ssh_vm 'set -e
     test -d /sys/firmware/efi
@@ -185,7 +196,7 @@ else
     ! lsblk -no MOUNTPOINT /dev/vda | grep -q /
     parted -s /dev/vda mklabel gpt mkpart ESP fat32 1MiB 513MiB set 1 esp on mkpart ROOT ext4 513MiB 100%
     mkfs.vfat -F 32 /dev/vda1
-    mkfs.ext4 -F /dev/vda2
+    mkfs.ext4 -F -O ^orphan_file,^metadata_csum_seed /dev/vda2
     mkdir -p /mnt/target
     mount /dev/vda2 /mnt/target
     echo EFI_RESCUE_OK'
@@ -207,19 +218,21 @@ if [[ $FIRMWARE == uefi ]]; then
 fi
 printf 'INSTALL-GRUB /dev/vda\n' | ssh_vm -tt "nokvm-reinstall target finalize $COMMON --disk /dev/vda $EFI_FLAG"
 ssh_vm "nokvm-reinstall target verify --root /mnt/target"
+ssh_vm 'echo BOOT_ENTRY; cat /mnt/target/boot/loader/entries/*.conf 2>/dev/null || true; echo GRUB_MARKERS; grep -E "blscfg|timeout|terminal|menuentry" /mnt/target/boot/grub2/grub.cfg || true'
 # The installer VM is terminated below. GRUB's boot image is written to the
 # raw embedding area, but ext4 files can still sit in the guest page cache.
 # Killing QEMU without a flush boots GRUB and then drops to the prompt
 # because grub.cfg never reached the disk image.
-if [[ $FIRMWARE == uefi ]]; then ssh_vm 'umount /mnt/target/boot/efi'; fi
-ssh_vm 'sync && umount /mnt/target && sync'
+# Child mounts (proc, dev, an os-prober mount) make the parent busy.
+# umount -R drops those and the target itself, after the guest has synced.
+ssh_vm 'sync && umount -R /mnt/target && sync'
 kill "$PID" 2>/dev/null || :; wait "$PID" 2>/dev/null || :; PID=
 # Second boot from the disposable disk, not the rescue kernel.
 start_installed
 # The installed system has a DIFFERENT host key. This is a disposable VM,
 # so keyscan is only used for this local acceptance test, never production.
 : > "$TMP/known_hosts"
-for n in $(seq 1 120); do
+for n in $(seq 1 360); do
   if ssh-keyscan -p "$PORT" -T 2 -t ed25519 127.0.0.1 > "$TMP/known_hosts" 2>/dev/null &&
      [[ -s $TMP/known_hosts ]] && ssh_vm "set -e; cat /etc/os-release; ip -4 route; systemctl is-active ssh || systemctl is-active sshd; getent ahostsv4 ${DNS_HOST} >/dev/null; echo DNS_OK" > "$TMP/installed.out" 2>/dev/null &&
      grep -qx 'DNS_OK' "$TMP/installed.out"; then

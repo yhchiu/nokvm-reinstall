@@ -84,17 +84,19 @@ TMP=$(mktemp "${OUT}.partial.XXXXXXXX")
 CONTAINER=
 cleanup() {
   if [[ -n $CONTAINER ]]; then "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || :; fi
-  rm -f -- "$TMP"
+  rm -f -- "$TMP" "${TMP}.list"
 }
 trap cleanup EXIT
 "$ENGINE" pull "$IMAGE"
 CONTAINER=$("$ENGINE" create "$IMAGE" /bin/true)
 "$ENGINE" export "$CONTAINER" > "$TMP"
-# Check archive entries without executing it. Runtime distro is also checked
-# after staging in the RAM rescue builder.
-tar -tf "$TMP" | grep -Eq '(^|/)usr/bin/dnf$|(^|/)bin/dnf$' || {
+# Check archive entries without executing it. Write the listing to a file:
+# grep -q would close the pipe early and trip pipefail even when dnf exists.
+tar -tf "$TMP" > "$TMP.list"
+grep -Eq '(^|/)usr/bin/dnf$|(^|/)bin/dnf$' "$TMP.list" || {
   echo 'Export contains no dnf; pick a full RPM distro image, not minimal' >&2; exit 1;
 }
+rm -f "$TMP.list"
 chmod 600 "$TMP"
 mv -n -- "$TMP" "$OUT"
 printf 'Runtime: %s\nOCI image: %s\n' "$DISTRO" "$IMAGE"

@@ -125,7 +125,7 @@ net_args() {
 start_rescue() {
   if [[ $FIRMWARE == bios ]]; then
     # shellcheck disable=SC2046
-    qemu-system-x86_64 -m 4096 -nographic -no-reboot -kernel "$BOOT/vmlinuz-lts" \
+    qemu-system-x86_64 -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot -kernel "$BOOT/vmlinuz-lts" \
       -initrd "$BOOT/initramfs-rescue.gz" -append 'console=ttyS0 rdinit=/init' \
       $(net_args) \
       -drive "file=$DISK,if=virtio,format=qcow2" >"$TMP/qemu.log" 2>&1 &
@@ -135,7 +135,7 @@ start_rescue() {
     # Target disk is attached first so the guest sees it as /dev/vda.
     # bootindex is a device property; QEMU 7.2 rejects it on -drive.
     # shellcheck disable=SC2046
-    qemu-system-x86_64 -m 4096 -nographic -no-reboot \
+    qemu-system-x86_64 -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot \
       -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE" \
       -drive "if=pflash,format=raw,unit=1,file=$TMP/ovmf_vars.fd" \
       $(net_args) \
@@ -149,12 +149,12 @@ start_rescue() {
 start_installed() {
   if [[ $FIRMWARE == bios ]]; then
     # shellcheck disable=SC2046
-    qemu-system-x86_64 -m 4096 -nographic -no-reboot -boot order=c \
+    qemu-system-x86_64 -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot -boot order=c \
       $(net_args) \
       -drive "file=$DISK,if=virtio,format=qcow2" >"$TMP/qemu.log" 2>&1 &
   else
     # shellcheck disable=SC2046
-    qemu-system-x86_64 -m 4096 -nographic -no-reboot \
+    qemu-system-x86_64 -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot \
       -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE" \
       -drive "if=pflash,format=raw,unit=1,file=$TMP/ovmf_vars.fd" \
       $(net_args) \

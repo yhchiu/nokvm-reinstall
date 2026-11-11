@@ -113,10 +113,12 @@ Both QEMU tests need a locally prepared rescue artifact and QEMU; the CI unit
 suite intentionally does not run installation or boot tests on hosted CI
 machines. On 2026-11-10 a disposable Debian 12 host built the Alpine rescue
 and completed `tests/qemu-install-e2e.sh debian13`: SeaBIOS, a new 12 GB
-virtio qcow2, then a first boot with a default route and `ssh` active. The
-host's physical disk was not modified. Ubuntu 24.04, AlmaLinux 9, Rocky Linux
-9, UEFI, Proxmox, kexec, and live takeover have not had that boot check. See
-`docs/TEST_REPORT.md`.
+virtio qcow2, then a first boot with a default route and `ssh` active. On
+2026-11-11 the same host completed that install with `NOKVM_FIRMWARE=uefi`
+through `DNS_OK`, plus a side-build static rescue and the failure-injection
+script. The host's physical disk was not modified and the host was not
+rebooted. Ubuntu 24.04, AlmaLinux 9, Rocky Linux 9, Proxmox, kexec, and live
+takeover have not had that boot check. See `docs/TEST_REPORT.md`.
 
 ### Release gate
 

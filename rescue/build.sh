@@ -16,8 +16,12 @@ NR_VERSION=3.24.4
 NR_BRANCH=v3.24
 NR_ARCH=x86_64
 NR_SOURCE=https://dl-cdn.alpinelinux.org/alpine
-NR_WORK=/root/nokvm-rescue
-NR_BOOT=/boot/nokvm-rescue
+# Side builds (NOKVM_RESCUE_WORK / NOKVM_RESCUE_BOOT) stay off the host
+# /boot directory so a static or UEFI test image cannot replace the DHCP
+# rescue or rewrite the host GRUB menu.
+NR_WORK=${NOKVM_RESCUE_WORK:-/root/nokvm-rescue}
+NR_BOOT=${NOKVM_RESCUE_BOOT:-/boot/nokvm-rescue}
+NR_HOST_BOOT=/boot/nokvm-rescue
 NR_ID=nokvm-alpine-rescue
 NR_MODE=static
 NR_KEY=
@@ -45,6 +49,12 @@ Usage: rescue/build.sh check|prepare|status|arm|disarm|cleanup [options]
   --allow-secure-boot     Override bootloader security check (unsafe)
   --force-network        Override network topology check (unsafe)
   --force-grubenv        Override unsafe GRUB environment checks (unsafe)
+
+Environment:
+  NOKVM_RESCUE_WORK       Artifact directory (default /root/nokvm-rescue)
+  NOKVM_RESCUE_BOOT       Kernel and initramfs directory (default /boot/nokvm-rescue)
+A non-default boot directory is a side build: prepare does not edit host GRUB
+and arm is refused.
 
 Commands never reboot, erase, repartition or format any disks.
 WARNING: the full rescue kernel/module/rootfs artifact is large; ensure
@@ -74,8 +84,18 @@ while (($#)); do
  done
 case $NR_MODE in dhcp|static) ;; *) nr_die 'Network must be static or dhcp';; esac
 
+nr_rescue_uses_host_boot() { [[ $NR_BOOT == "$NR_HOST_BOOT" ]]; }
+
+nr_rescue_dirs() {
+    [[ $NR_WORK == /* && $NR_BOOT == /* ]] || nr_die 'Rescue work and boot directories must be absolute'
+    [[ $NR_WORK != *..* && $NR_BOOT != *..* ]] || nr_die 'Rescue directories must not contain ..'
+    [[ $NR_WORK != "$NR_BOOT" ]] || nr_die 'Rescue work and boot directories must differ'
+    [[ ! -L $NR_WORK && ! -L $NR_BOOT ]] || nr_die 'Rescue directories must not be symlinks'
+}
+
 check_host() {
     nr_root
+    nr_rescue_dirs
     [[ $(uname -m) == x86_64 ]] || nr_die 'x86_64 only'
     local sb
     sb=$(nr_boot_secureboot)
@@ -85,12 +105,16 @@ check_host() {
     if [[ $NR_OVERRIDE_GRUB != 1 ]]; then
         nr_boot_grubenv_safe || nr_die 'GRUB environment may not clear next_entry on reboot'
     fi
-    local ram_kib boot_mib workspace_mib
+    local ram_kib boot_mib workspace_mib boot_parent work_parent
     ram_kib=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
     (( ram_kib >= 2097152 )) || nr_die 'RAM rescue requires >= 2 GiB RAM'
-    boot_mib=$(df -Pm /boot | awk 'NR==2 {print $4}')
-    workspace_mib=$(df -Pm /root | awk 'NR==2 {print $4}')
-    (( boot_mib >= 768 && workspace_mib >= 1536 )) || nr_die 'Need >= 768 MiB free under /boot and >= 1.5 GiB workspace'
+    boot_parent=${NR_BOOT%/*}
+    work_parent=${NR_WORK%/*}
+    [[ -d $boot_parent && ! -L $boot_parent ]] || nr_die "Boot directory parent is missing: $boot_parent"
+    [[ -d $work_parent && ! -L $work_parent ]] || nr_die "Work directory parent is missing: $work_parent"
+    boot_mib=$(df -Pm "$boot_parent" | awk 'NR==2 {print $4}')
+    workspace_mib=$(df -Pm "$work_parent" | awk 'NR==2 {print $4}')
+    (( boot_mib >= 768 && workspace_mib >= 1536 )) || nr_die 'Need >= 768 MiB free for boot artifacts and >= 1.5 GiB workspace'
     nr_network_detect
     if [[ $NR_OVERRIDE_NETWORK != 1 ]]; then
         local active=0 p
@@ -267,7 +291,11 @@ SSHCFG
 prepare() {
     check_host
     build_alpine
-    nr_boot_install_entry 'nokvm-rescue' "$NR_ID" 'vmlinuz-lts' 'initramfs-rescue.gz' 'rdinit=/init' "$NR_MARKER"
+    if nr_rescue_uses_host_boot; then
+        nr_boot_install_entry 'nokvm-rescue' "$NR_ID" 'vmlinuz-lts' 'initramfs-rescue.gz' 'rdinit=/init' "$NR_MARKER"
+    else
+        nr_log 'Side build: host GRUB was not modified and this image cannot be armed'
+    fi
     {
         printf 'version=%q\n' "$NR_VERSION"
         printf 'mode=%q\n' "$NR_MODE"
@@ -291,6 +319,8 @@ status() {
 }
 arm() {
     nr_root
+    nr_rescue_dirs
+    nr_rescue_uses_host_boot || nr_die 'Refusing to arm a rescue that is not staged in /boot/nokvm-rescue'
     [[ -r $NR_STATE && -r $NR_WORK/boot.sha256 ]] || nr_die 'Rescue not prepared'
     [[ $(nr_boot_secureboot) != enabled || $NR_ALLOW_SB == 1 ]] || nr_die 'Secure Boot enabled'
     [[ $NR_OVERRIDE_GRUB == 1 ]] || nr_boot_grubenv_safe || nr_die 'Unsafe GRUB environment'
@@ -300,7 +330,9 @@ arm() {
 }
 cleanup() {
     nr_root
+    nr_rescue_dirs
     local file=/etc/grub.d/40_custom cfg tmp
+    if nr_rescue_uses_host_boot; then
     nr_boot_disarm
     if [[ -f $file ]]; then
         tmp=$(mktemp "${file}.XXXXXXXX")
@@ -311,8 +343,13 @@ cleanup() {
         cfg=$(nr_boot_cfg)
         nr_boot_generate "$cfg"
     fi
+    fi
     rm -rf -- "$NR_BOOT" "$NR_WORK"
-    nr_log 'Removed only nokvm-rescue files and managed GRUB entry'
+    if nr_rescue_uses_host_boot; then
+        nr_log 'Removed only nokvm-rescue files and managed GRUB entry'
+    else
+        nr_log 'Removed side-build rescue files. Host GRUB was not modified'
+    fi
 }
 case $cmd in
     check) check_host;;

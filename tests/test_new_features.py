@@ -134,10 +134,19 @@ class ExtendedTests(unittest.TestCase):
         self.assertIn('Acquire::Queue-Mode=access', installer)
         self.assertIn('install -m 644 /etc/resolv.conf', installer)
         self.assertIn('e2fsprogs', installer)
+        self.assertIn('mount --bind /sys/firmware/efi/efivars', installer)
+        self.assertIn('grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable', installer)
         e2e = (ROOT / 'tests/qemu-install-e2e.sh').read_text()
         self.assertIn('sync && umount /mnt/target && sync', e2e)
         self.assertIn('getent ahostsv4 ${DNS_HOST}', e2e)
         self.assertIn("grep -qx 'DNS_OK'", e2e)
+        self.assertIn('NOKVM_FIRMWARE', e2e)
+        self.assertIn('EFI_RESCUE_OK', e2e)
+        build = (ROOT / 'rescue/build.sh').read_text()
+        self.assertIn('NOKVM_RESCUE_WORK', build)
+        self.assertIn('NOKVM_RESCUE_BOOT', build)
+        self.assertIn('Side build: host GRUB was not modified', build)
+        self.assertIn('Refusing to arm a rescue that is not staged in /boot/nokvm-rescue', build)
 
     def test_apk_special_mode_fallback_is_exact(self):
         with tempfile.TemporaryDirectory() as d:

@@ -34,6 +34,12 @@ for device in /sys/bus/pci/devices/*; do
     esac
 done
 
+# EFI GRUB install needs the variable filesystem. BIOS boots have no efivars.
+if [ -d /sys/firmware/efi ]; then
+    mkdir -p /sys/firmware/efi/efivars
+    mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || :
+fi
+
 # Redirect warnings to the physical console if one exists (for lab testing).
 log() { printf '[nokvm-rescue] %s\n' "$*" >/dev/console; }
 log 'RAM rescue booted; original disks are not mounted by default.'

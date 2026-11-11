@@ -89,6 +89,7 @@ esac
         init = (ROOT / 'rescue/init').read_text()
         for token in ('mkfs.', 'parted ', 'wipefs', 'sfdisk', 'dd if='):
             self.assertNotIn(token, init)
+        self.assertIn('mount -t efivarfs efivarfs', init)
 
 
 if __name__ == '__main__':

@@ -156,7 +156,26 @@ unmounts that filesystem before stopping the installer VM. Stopping QEMU
 earlier leaves GRUB's boot image on the disk and the ext4 files in the guest
 page cache, so the next boot stops at the `grub>` prompt. Run the script
 separately for each target before trusting that adapter. Debian 13 BIOS is
-the only target with a recorded first-boot pass.
+the only target with a recorded first-boot pass. `NOKVM_FIRMWARE=uefi` boots
+the rescue from an OVMF ESP and installs a GPT disk; the physical test host
+has no EFI firmware, so UEFI evidence is QEMU-only.
+
+A static-IP image must be a side build so it does not replace the host GRUB
+entry:
+
+```bash
+NOKVM_RESCUE_WORK=/root/nokvm-rescue-static \
+NOKVM_RESCUE_BOOT=/root/nokvm-rescue-static-boot \
+  sudo ./bin/nokvm-reinstall rescue prepare --ssh-key /root/operator.pub \
+  --network static --address 10.0.2.15/24 --gateway 10.0.2.2 --dns 1.1.1.1
+tests/qemu-rescue-static.sh /path/to/private_ssh_key
+NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK \
+  tests/qemu-failure.sh /path/to/private_ssh_key
+```
+
+`tests/qemu-failure.sh` checks a bad `boot.sha256`, a 256 MiB RAM boot, a
+finalize aimed at the wrong virtual disk, and that a GRUB `next_entry` on a
+disposable image is consumed after one boot.
 
 ## Live takeover — DANGEROUS, unsupported on production
 

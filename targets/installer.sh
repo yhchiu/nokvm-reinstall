@@ -114,11 +114,17 @@ prepare_target_mounts() {
     mount --bind /dev "$dir/dev"
     mount --bind /dev/pts "$dir/dev/pts"
     mount -t proc proc "$dir/proc"
+    # A plain --bind of /sys does not carry the efivarfs submount. EFI
+    # grub-install needs that filesystem inside the chroot.
     mount --bind /sys "$dir/sys"
+    if mountpoint -q /sys/firmware/efi/efivars; then
+        mkdir -p "$dir/sys/firmware/efi/efivars"
+        mount --bind /sys/firmware/efi/efivars "$dir/sys/firmware/efi/efivars"
+    fi
 }
 cleanup_target_mounts() {
     local dir=$1 path
-    for path in sys proc dev/pts dev; do
+    for path in sys/firmware/efi/efivars sys proc dev/pts dev; do
         if mountpoint -q "$dir/$path"; then umount "$dir/$path" || nr_warn "Could not unmount $dir/$path"; fi
     done
 }
@@ -236,6 +242,8 @@ finalize() {
     if (( EFI == 1 )); then
         target_apt install -y grub-efi-amd64 efibootmgr
         chroot "$ROOT_DIR" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=nokvm
+        # Removable path boots when firmware NVRAM has no entry for this disk.
+        chroot "$ROOT_DIR" grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable
     else
         target_apt install -y grub-pc
         chroot "$ROOT_DIR" grub-install --target=i386-pc "$DISK"

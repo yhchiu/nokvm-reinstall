@@ -52,7 +52,7 @@ below was recorded before `DNS_OK` was required.
 | Distro | Firmware | Network | Where | Result | Log |
 | --- | --- | --- | --- | --- | --- |
 | Debian 13 | BIOS | DHCP | QEMU virtio/e1000 | Pass: trixie, `default via 10.0.2.2 dev eth0`, `ssh` active. First-boot DNS **未測** | host `/root/qemu-debian13.log` (not in git) |
-| Debian 13 | UEFI | DHCP | QEMU | **未測** | |
+| Debian 13 | UEFI | DHCP | QEMU OVMF/virtio/e1000 | Pass: trixie, `default via 10.0.2.2 dev eth0`, `ssh` active, `DNS_OK` | host `/root/nokvm-uefi-debian.log` (not in git) |
 | Ubuntu 24.04 | BIOS | DHCP | QEMU | **未測** | |
 | Ubuntu 24.04 | UEFI | DHCP | QEMU | **未測** | |
 | AlmaLinux 9 | BIOS | DHCP | QEMU | **未測** | |
@@ -60,8 +60,8 @@ below was recorded before `DNS_OK` was required.
 | Rocky Linux 9 | BIOS | DHCP | QEMU | **未測** | |
 | Rocky Linux 9 | UEFI | DHCP | QEMU | **未測** | |
 | Alpine rescue | BIOS | DHCP | QEMU | Pass: key-only SSH during the Debian install run | same install log |
-| Alpine rescue | BIOS | static | QEMU | **未測** | |
-| Alpine rescue | UEFI | DHCP | QEMU | **未測** | |
+| Alpine rescue | BIOS | static | QEMU | Pass: `10.0.2.15/24`, gateway `10.0.2.2`, one global IPv4, one default route, MAC `02:00:00:00:00:01`. `arm` refused. Host GRUB unchanged | host `/root/nokvm-static-ssh.log` (not in git) |
+| Alpine rescue | UEFI | DHCP | QEMU | Pass: OVMF ESP boot and key-only SSH during the Debian 13 UEFI install | host `/root/nokvm-uefi-debian.log` (not in git) |
 | Alpine rescue | BIOS | DHCP | physical GRUB one-shot | **未測** | |
 | Alpine rescue | BIOS | static | physical | **未測** | |
 | Debian 13 | BIOS | DHCP | physical `sda` | **未測** | |
@@ -79,3 +79,33 @@ Alpine mke2fs 1.47.4 with default features, including `orphan_file` and
 
 `make check` does not show that an untested row boots. kexec does not have
 GRUB's one-shot rollback. Live takeover stays experimental.
+
+## QEMU failure injection
+
+`NOKVM_RUN_QEMU_E2E=YES_ON_EPHEMERAL_DISK tests/qemu-failure.sh` on the same
+host, using disposable files only. Log: `/root/nokvm-failure.log` (not in git).
+
+| Case | Result |
+| --- | --- |
+| `boot.sha256` replaced with a wrong digest | Rejected before QEMU (`CHECKSUM_REJECTED`) |
+| Rescue boot with 256 MiB RAM | No SSH (`LOW_RAM_NO_SSH`) |
+| `finalize --disk /dev/vda` while the root filesystem is `/dev/vdb` | Refused (`WRONG_DISK_REJECTED`) |
+| GRUB `next_entry` on a 128 MiB virtual disk | First boot consumed the entry; second boot used the normal entry (`ONESHOT_CONSUMED`) |
+
+The static and UEFI rescue images were side builds (`NOKVM_RESCUE_WORK` /
+`NOKVM_RESCUE_BOOT`). They did not replace `/boot/nokvm-rescue`. After those
+runs, `/boot/grub/grub.cfg` was still
+`fc7dc1afdbb61e4f631f0f03bfdd53bf17a791746e0893f6343fa218d243f1ea` and
+`/etc/grub.d/40_custom` was still
+`292e72f875c86f8f1d4fca9f0e4667c6f8644b4c26413e851810f0362684290d`.
+`grub-editenv list` printed no `next_entry`.
+
+| Side-build file | SHA256 | Bytes |
+| --- | --- | --- |
+| static `vmlinuz-lts` | `f1a98c494ca3e640bda504c1cf56cf2f7191ab6b7842a96b30b8a47fae5e6375` | 14611456 |
+| static `initramfs-rescue.gz` | `99eefbdf4c883700cec27a3fafec9dc6199db26e1df9a2a0ed13e9648003c3d9` | 171072682 |
+| UEFI `initramfs-rescue.gz` | `c130b0be3c25931416c07301af9bac3dcf554d0be77bb5fa0d1abec98a75a66b` | 171072000 |
+
+`git fsck --full` was clean (no output, exit 0) at
+`fded9d2ecb0043f52ae4d4eb45c2f40a7ea6522f` before these results were recorded.
+The physical host is still Debian 12, kernel `6.1.0-23-amd64`.

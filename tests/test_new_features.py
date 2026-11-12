@@ -149,6 +149,7 @@ class ExtendedTests(unittest.TestCase):
         self.assertIn('dracut did not write an initramfs', rpm)
         self.assertIn('ln -sfn /proc/self/fd /dev/fd', (ROOT / 'rescue/init').read_text())
         self.assertIn('ata_piix', (ROOT / 'rescue/init').read_text())
+        self.assertIn('sd_mod', (ROOT / 'rescue/init').read_text())
         self.assertIn('reboot -f', (ROOT / 'rescue/init').read_text())
         self.assertIn('autorelabel', rpm)
         self.assertIn('mount --bind /sys/firmware/efi/efivars', installer)

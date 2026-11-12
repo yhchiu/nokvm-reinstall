@@ -9,9 +9,12 @@
 > disposable Debian 13 VM installed Proxmox VE 9, confirmed a bridge, and
 > rolled it back on both a timeout and a reboot. QEMU kexec switched
 > the rescue kernel and SSH returned; it has no GRUB one-shot rollback.
-> Live takeover in a disposable Debian VM replaced PID 1 and stayed
+> Live takeover in a disposable Debian VM replaced PID 1 and the secondary
+> SSH session stayed up. It remains experimental.
 > The physical DHCP and static one-shot rescues returned to Debian 12.
-> Disk overwrite, physical kexec, and physical takeover have not been run. See
+> That static rescue then replaced the disk with Debian 13; first-boot SSH,
+> the static address, and DNS succeeded. Physical kexec and physical
+> takeover have not been run. See
 > [Implementation status](docs/IMPLEMENTATION.md) and
 > [test report](docs/TEST_REPORT.md). This tree is not production-ready.
 

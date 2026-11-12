@@ -129,7 +129,9 @@ no GRUB one-shot rollback. The rescue kernel leaves `kexec_load`
 disabled unless the boot command line sets `kexec_load_disabled=0`.
 Live takeover on another copy of the Debian disk replaced PID 1 with
 the static helper and left the kernel unchanged. Recovery from that VM
-is to destroy it. Physical tests have not been run. See
+is to destroy it. The physical host has since booted a BIOS Debian 13
+install from the static rescue, with the static address and DNS. Physical
+kexec and physical live takeover have not been run. See
 `docs/TEST_REPORT.md`.
 
 ### Release gate

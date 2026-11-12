@@ -8,25 +8,23 @@ run is written as **未測**.
 
 ## Host
 
-Disposable test machine `lab-bios-host`, Debian 12 (bookworm), kernel
-`6.1.0-23-amd64`, QEMU 7.2 with KVM. The only physical disk is `sda`
-(ST500NM0011, WWN `<redacted-wwn>`). It was not partitioned, formatted, or
-used as an install target. GRUB `next_entry` was left unset, and `uname -r`
-stayed `6.1.0-23-amd64` (the host was not rebooted). This machine has no
-`/sys/firmware/efi`, so UEFI evidence can only come from QEMU/OVMF.
+Disposable test machine `lab-bios-host`. When this report started it was
+Debian 12 (bookworm), kernel `6.1.0-23-amd64`, with QEMU 7.2 and KVM. The
+only physical disk is `sda` (ST500NM0011, WWN `<redacted-wwn>`). This
+machine has no `/sys/firmware/efi`, so UEFI evidence can only come from
+QEMU/OVMF. A later BIOS install from the static rescue replaced that
+Debian 12 system with Debian 13. See the matrix row below.
 
 KVM was enabled only by a host-local `PATH` wrapper around
 `qemu-system-x86_64`. That wrapper is not part of this repository.
 
-Recovery if a later physical test destroys this host: reinstall Debian 12
-remotely. The only disk is `sda` (ST500NM0011, WWN
-`<redacted-wwn>`). The address is `203.0.113.10/29`, gateway
-`203.0.113.9`, NIC `enp10s0f0`, MAC `02:00:00:00:00:01`. The running
-kernel before these tests was `6.1.0-23-amd64`; `6.1.0-54-amd64` is
-installed and was not the running kernel. Keep the rescue hashes in the
-tables below. Do not assume SSH still works after `sda` is overwritten,
-kexec, or live takeover. If the DHCP one-shot rescue does not return to
-this Debian 12 system, stop and do not overwrite the disk.
+Recovery if a later physical test destroys this host: reinstall remotely.
+The only disk is `sda` (ST500NM0011, WWN `<redacted-wwn>`). The
+address is `203.0.113.10/29`, gateway `203.0.113.9`, MAC
+`02:00:00:00:00:01`. Before the one-shot tests the running kernel was
+`6.1.0-23-amd64`. The DHCP one-shot returned to that Debian 12 system
+before the disk was overwritten. Do not assume SSH still works after
+kexec or live takeover.
 
 ## Unit checks
 
@@ -68,8 +66,8 @@ filesystem before stopping the installer VM. First boot must show
 | Alpine rescue | BIOS | static | QEMU | Pass: `10.0.2.15/24`, gateway `10.0.2.2`, one global IPv4, one default route, MAC `02:00:00:00:00:01`. `arm` refused. Host GRUB unchanged | host `/root/nokvm-static-ssh.log` (not in git) |
 | Alpine rescue | UEFI | DHCP | QEMU | Pass: OVMF ESP boot and key-only SSH during the Debian 13 UEFI install | host `/root/nokvm-uefi-debian.log` (not in git) |
 | Alpine rescue | BIOS | DHCP | physical GRUB one-shot | Pass: Alpine `6.18.62-0-lts`, `eth0` `203.0.113.10/29` via `203.0.113.9`, MAC `02:00:00:00:00:01`. `reboot` did not reset this PID 1; sysrq `b` returned to Debian. The running kernel is now `6.1.0-54-amd64`. `next_entry` is empty. GRUB file hashes unchanged. The rescue did not see `sda` because the ICH10 is `ata_piix` | host SSH session on 2026-11-12 (not in git) |
-| Alpine rescue | BIOS | static | physical | Pass: side build copied into `/boot/nokvm-rescue` only for this boot. Alpine `6.18.63-0-lts`, one address `203.0.113.10/29`, gateway `203.0.113.9`, MAC `02:00:00:00:00:01`. `reboot` returned to Debian `6.1.0-54-amd64`. `next_entry` empty. GRUB file hashes unchanged. `sda` appeared only after `sd_mod` was loaded by hand; WWN `<redacted-wwn>` | host SSH session on 2026-11-12 (not in git) |
-| Debian 13 | BIOS | DHCP | physical `sda` | **未測** | |
+| Alpine rescue | BIOS | static | physical | Pass: side build copied into `/boot/nokvm-rescue` only for this boot. Alpine `6.18.63-0-lts`, one address `203.0.113.10/29`, gateway `203.0.113.9`, MAC `02:00:00:00:00:01`. `reboot` returned to Debian `6.1.0-54-amd64`. `next_entry` empty. GRUB file hashes unchanged. On that first image `sda` appeared only after `sd_mod` was loaded by hand; WWN `<redacted-wwn>`. A later rebuild that loads `sd_mod` saw `sda` at boot and was the image used to install Debian 13 | host SSH session on 2026-11-12 (not in git) |
+| Debian 13 | BIOS | static | physical `sda` | Pass: trixie, kernel `6.12.107+deb13-amd64`, PID 1 `/sbin/init`, `eth0` `203.0.113.10/29` via `203.0.113.9`, MAC `02:00:00:00:00:01`, WWN `<redacted-wwn>`, `ssh` active, `DNS_OK`. Root UUID `<redacted-root-uuid-1>`. GRUB target `i386-pc`. The previous Debian 12 install is gone. Host key `SHA256:<redacted-hostkey-1>` | local SSH session on 2026-11-12 (not in git) |
 | Proxmox VE 9 bridge | n/a | DHCP | QEMU copy of the Debian 13 disk | Pass: kernel `7.0.14-28-pve`, `pveproxy` on `8006`, bridge confirm, 60s timeout rollback, and reboot-while-pending rollback. Address `10.0.2.15/24` via `10.0.2.2` on `eth0`. Source qcow unchanged | host `/root/nokvm-proxmox.log` (not in git) |
 | kexec execute | n/a | DHCP | QEMU rescue | Pass: `kexec_load_disabled=0` on the boot command line, check, load, unload, execute. `boot_id` changed and key SSH returned. No GRUB one-shot rollback | host `/root/nokvm-kexec.log` (not in git) |
 | kexec execute | n/a | DHCP | physical | **未測** | |
@@ -155,4 +153,5 @@ then completed Debian 13 BIOS with `DNS_OK` (`DEBIAN_RERUN_PASS`). Log:
 `git fsck --full` was clean (no output, exit 0) at
 `fded9d2ecb0043f52ae4d4eb45c2f40a7ea6522f` before these results were recorded,
 and again at `895ba0af54a330a7014d01abed2efc9933556d1c`.
-The physical host is still Debian 12, kernel `6.1.0-23-amd64`.
+The physical host is now Debian 13 (trixie), kernel `6.12.107+deb13-amd64`.
+Physical kexec and physical live takeover are still **未測**.

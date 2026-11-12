@@ -18,9 +18,15 @@ stayed `6.1.0-23-amd64` (the host was not rebooted). This machine has no
 KVM was enabled only by a host-local `PATH` wrapper around
 `qemu-system-x86_64`. That wrapper is not part of this repository.
 
-Recovery if a later physical test destroys this host: reinstall remotely.
-Keep the rescue hashes below and the disk WWN. Do not assume SSH still works
-after `sda` is overwritten, kexec, or live takeover.
+Recovery if a later physical test destroys this host: reinstall Debian 12
+remotely. The only disk is `sda` (ST500NM0011, WWN
+`<redacted-wwn>`). The address is `203.0.113.10/29`, gateway
+`203.0.113.9`, NIC `enp10s0f0`, MAC `02:00:00:00:00:01`. The running
+kernel before these tests was `6.1.0-23-amd64`; `6.1.0-54-amd64` is
+installed and was not the running kernel. Keep the rescue hashes in the
+tables below. Do not assume SSH still works after `sda` is overwritten,
+kexec, or live takeover. If the DHCP one-shot rescue does not return to
+this Debian 12 system, stop and do not overwrite the disk.
 
 ## Unit checks
 

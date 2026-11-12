@@ -67,7 +67,7 @@ filesystem before stopping the installer VM. First boot must show
 | Alpine rescue | BIOS | DHCP | QEMU | Pass: key-only SSH during the Debian install run | same install log |
 | Alpine rescue | BIOS | static | QEMU | Pass: `10.0.2.15/24`, gateway `10.0.2.2`, one global IPv4, one default route, MAC `02:00:00:00:00:01`. `arm` refused. Host GRUB unchanged | host `/root/nokvm-static-ssh.log` (not in git) |
 | Alpine rescue | UEFI | DHCP | QEMU | Pass: OVMF ESP boot and key-only SSH during the Debian 13 UEFI install | host `/root/nokvm-uefi-debian.log` (not in git) |
-| Alpine rescue | BIOS | DHCP | physical GRUB one-shot | **未測** | |
+| Alpine rescue | BIOS | DHCP | physical GRUB one-shot | Pass: Alpine `6.18.62-0-lts`, `eth0` `203.0.113.10/29` via `203.0.113.9`, MAC `02:00:00:00:00:01`. `reboot` did not reset this PID 1; sysrq `b` returned to Debian. The running kernel is now `6.1.0-54-amd64`. `next_entry` is empty. GRUB file hashes unchanged. The rescue did not see `sda` because the ICH10 is `ata_piix` | host SSH session on 2026-11-12 (not in git) |
 | Alpine rescue | BIOS | static | physical | **未測** | |
 | Debian 13 | BIOS | DHCP | physical `sda` | **未測** | |
 | Proxmox VE 9 bridge | n/a | DHCP | QEMU copy of the Debian 13 disk | Pass: kernel `7.0.14-28-pve`, `pveproxy` on `8006`, bridge confirm, 60s timeout rollback, and reboot-while-pending rollback. Address `10.0.2.15/24` via `10.0.2.2` on `eth0`. Source qcow unchanged | host `/root/nokvm-proxmox.log` (not in git) |

@@ -10,7 +10,8 @@
 > rolled it back on both a timeout and a reboot. QEMU kexec switched
 > the rescue kernel and SSH returned; it has no GRUB one-shot rollback.
 > Live takeover in a disposable Debian VM replaced PID 1 and stayed
-> experimental. Physical rescue, disk overwrite, kexec, and takeover
+> experimental. The physical DHCP one-shot rescue returned to Debian 12.
+> Static rescue, disk overwrite, physical kexec, and physical takeover
 > have not been run. See
 > [Implementation status](docs/IMPLEMENTATION.md) and
 > [test report](docs/TEST_REPORT.md). This tree is not production-ready.

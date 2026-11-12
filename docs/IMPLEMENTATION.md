@@ -131,7 +131,10 @@ Live takeover on another copy of the Debian disk replaced PID 1 with
 the static helper and left the kernel unchanged. Recovery from that VM
 is to destroy it. The physical host has since booted a BIOS Debian 13
 install from the static rescue, with the static address and DNS. Physical
-kexec and physical live takeover have not been run. See
+kexec switched that host to the rescue kernel and a reboot returned to
+Debian 13; there is no GRUB one-shot rollback. Physical live takeover then
+replaced PID 1. The original SSH port closed, and the rescue SSH on port
+2222 stayed up. Recovery from that state is a remote reinstall. See
 `docs/TEST_REPORT.md`.
 
 ### Release gate

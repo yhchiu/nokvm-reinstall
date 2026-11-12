@@ -70,9 +70,9 @@ filesystem before stopping the installer VM. First boot must show
 | Debian 13 | BIOS | static | physical `sda` | Pass: trixie, kernel `6.12.107+deb13-amd64`, PID 1 `/sbin/init`, `eth0` `203.0.113.10/29` via `203.0.113.9`, MAC `02:00:00:00:00:01`, WWN `<redacted-wwn>`, `ssh` active, `DNS_OK`. Root UUID `<redacted-root-uuid-1>`. GRUB target `i386-pc`. The previous Debian 12 install is gone. Host key `SHA256:<redacted-hostkey-1>` | local SSH session on 2026-11-12 (not in git) |
 | Proxmox VE 9 bridge | n/a | DHCP | QEMU copy of the Debian 13 disk | Pass: kernel `7.0.14-28-pve`, `pveproxy` on `8006`, bridge confirm, 60s timeout rollback, and reboot-while-pending rollback. Address `10.0.2.15/24` via `10.0.2.2` on `eth0`. Source qcow unchanged | host `/root/nokvm-proxmox.log` (not in git) |
 | kexec execute | n/a | DHCP | QEMU rescue | Pass: `kexec_load_disabled=0` on the boot command line, check, load, unload, execute. `boot_id` changed and key SSH returned. No GRUB one-shot rollback | host `/root/nokvm-kexec.log` (not in git) |
-| kexec execute | n/a | DHCP | physical | **未測** | |
+| kexec execute | n/a | static | physical | Pass: Debian `kexec_load_disabled=0`. check, load, unload, load, then execute. `boot_id` changed and Alpine `6.18.63-0-lts` answered SSH with command line `rdinit=/init`, `eth0` `203.0.113.10/29` via `203.0.113.9`, MAC `02:00:00:00:00:01`, and `sda` WWN `<redacted-wwn>`. GRUB was not modified or armed. `reboot` returned to Debian 13 kernel `6.12.107+deb13-amd64`. No GRUB one-shot rollback | local SSH session on 2026-11-12 (not in git) |
 | live takeover | n/a | n/a | QEMU copy of the Debian 13 disk | Recorded: sandbox `PoC OK`. Before: kernel `6.12.107+deb13-amd64`, PID 1 `systemd`, systemd 257 (257.13-1~deb13u1). After `daemon-reexec`: PID 1 `/usr/local/sbin/nokvm-takeover-init --reap`, same kernel, secondary SSH still up. Recovery is destroying the VM. Experimental, no rollback. Source qcow unchanged | host `/root/nokvm-takeover.log` (not in git) |
-| live takeover | n/a | n/a | physical | **未測** | |
+| live takeover | n/a | n/a | physical | Recorded: sandbox `PoC OK`. Before: kernel `6.12.107+deb13-amd64`, PID 1 `systemd`, systemd 257 (257.13-1~deb13u1). After `daemon-reexec`: PID 1 `/usr/local/sbin/nokvm-takeover-init --reap`, same kernel. Rescue SSH on TCP 2222 stayed up. The original SSH on port 22 closed. Experimental, no rollback. Recovery is a remote reinstall | local SSH session on 2026-11-12 (not in git) |
 | `debian13-remote-install.sh` | BIOS | DHCP | QEMU copy of the Debian 13 disk | Pass: `prepare --network dhcp`, one-shot armed, installer SSH authenticated, reset, original trixie returned, `NEXT_ENTRY_CLEAR`, source qcow unchanged | host `/root/nokvm-distro-rest.log` (not in git) |
 
 A separate probe showed Debian GRUB 2.12-9+deb13u2 can read ext4 created by
@@ -153,5 +153,6 @@ then completed Debian 13 BIOS with `DNS_OK` (`DEBIAN_RERUN_PASS`). Log:
 `git fsck --full` was clean (no output, exit 0) at
 `fded9d2ecb0043f52ae4d4eb45c2f40a7ea6522f` before these results were recorded,
 and again at `895ba0af54a330a7014d01abed2efc9933556d1c`.
-The physical host is now Debian 13 (trixie), kernel `6.12.107+deb13-amd64`.
-Physical kexec and physical live takeover are still **未測**.
+The physical host was Debian 13 after the disk install. kexec returned to
+that system. Live takeover then replaced PID 1 and closed port 22. The
+rescue SSH on TCP 2222 was still up. That state has no rollback.

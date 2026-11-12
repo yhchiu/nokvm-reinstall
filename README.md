@@ -13,8 +13,10 @@
 > SSH session stayed up. It remains experimental.
 > The physical DHCP and static one-shot rescues returned to Debian 12.
 > That static rescue then replaced the disk with Debian 13; first-boot SSH,
-> the static address, and DNS succeeded. Physical kexec and physical
-> takeover have not been run. See
+> the static address, and DNS succeeded. Physical kexec switched to the
+> rescue kernel and a reboot returned to Debian 13; it has no GRUB one-shot
+> rollback. Physical live takeover then replaced PID 1. Port 22 closed and
+> the rescue SSH on port 2222 stayed up. Takeover remains experimental. See
 > [Implementation status](docs/IMPLEMENTATION.md) and
 > [test report](docs/TEST_REPORT.md). This tree is not production-ready.
 

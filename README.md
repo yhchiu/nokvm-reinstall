@@ -7,8 +7,11 @@
 > bad boot checksum, low RAM, a wrong-disk finalize, an interrupted
 > install, and GRUB one-shot consumption were also checked in QEMU. A
 > disposable Debian 13 VM installed Proxmox VE 9, confirmed a bridge, and
-> rolled it back on both a timeout and a reboot. kexec and live takeover
-> have not passed that check. See
+> rolled it back on both a timeout and a reboot. QEMU kexec switched
+> the rescue kernel and SSH returned; it has no GRUB one-shot rollback.
+> Live takeover in a disposable Debian VM replaced PID 1 and stayed
+> experimental. Physical rescue, disk overwrite, kexec, and takeover
+> have not been run. See
 > [Implementation status](docs/IMPLEMENTATION.md) and
 > [test report](docs/TEST_REPORT.md). This tree is not production-ready.
 

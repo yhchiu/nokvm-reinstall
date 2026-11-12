@@ -81,10 +81,12 @@ printf 'I ACCEPT POSSIBLE KERNEL PANIC\nREPLACE LIVE PID1 NOW\n' | ssh_tty \
   >"$TMP/execute.log" 2>&1
 set -e
 echo TAKEOVER_LIVE_ATTEMPTED
+echo '--- execute log ---'
+cat "$TMP/execute.log" || true
 sleep 3
 if ssh -p "$SECOND" -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=yes \
     -o "UserKnownHostsFile=$TMP/rescue_known" -o ConnectTimeout=8 \
-    root@127.0.0.1 'ps -p 1 -o comm=; uname -r' >"$TMP/after.txt" 2>&1; then
+    root@127.0.0.1 'echo COMM; cat /proc/1/comm; echo CMDLINE; tr "\0" " " </proc/1/cmdline; echo; uname -r' >"$TMP/after.txt" 2>&1; then
   echo TAKEOVER_LIVE_SSH_OK
   cat "$TMP/after.txt"
 else

@@ -123,8 +123,14 @@ killed during `debootstrap` did not boot, and the original
 `debian13-remote-install.sh` one-shot was consumed inside a disposable
 Debian VM. A copy of that Debian disk then installed Proxmox VE 9,
 confirmed `vmbr0`, and rolled the bridge back on a timeout and on a
-reboot while the change was still pending. kexec and live takeover have
-not had that boot check. See `docs/TEST_REPORT.md`.
+reboot while the change was still pending. QEMU kexec then switched to
+the rescue kernel and the same key SSH session came back; that path has
+no GRUB one-shot rollback. The rescue kernel leaves `kexec_load`
+disabled unless the boot command line sets `kexec_load_disabled=0`.
+Live takeover on another copy of the Debian disk replaced PID 1 with
+the static helper and left the kernel unchanged. Recovery from that VM
+is to destroy it. Physical tests have not been run. See
+`docs/TEST_REPORT.md`.
 
 ### Release gate
 

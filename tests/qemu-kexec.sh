@@ -40,7 +40,7 @@ trap cleanup EXIT
 printf '[127.0.0.1]:%s %s\n' "$PORT" "$(cat "$WORK/rescue-hostkey.pub")" > "$TMP/known"
 qemu-system-x86_64 -cpu host -m "${NOKVM_QEMU_MEM:-4096}" -nographic -no-reboot \
   -kernel "$BOOT/vmlinuz-lts" -initrd "$BOOT/initramfs-rescue.gz" \
-  -append 'console=ttyS0 rdinit=/init' \
+  -append 'console=ttyS0 rdinit=/init kexec_load_disabled=0' \
   -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22" \
   -device "e1000,netdev=n0,mac=$mac" >"$TMP/qemu.log" 2>&1 &
 PID=$!
@@ -60,8 +60,15 @@ done
 ssh_vm true >/dev/null 2>&1 || { echo 'Rescue SSH never started' >&2; exit 1; }
 echo RESCUE_SSH_OK
 ssh_vm "printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf"
-ssh_vm 'apk add --no-cache kexec-tools'
-ssh_vm 'command -v kexec'
+# apk-tools 3 exits non-zero on Linux 6.1 when fchmodat2 is missing, after
+# the package is already installed. Require the kexec binary, not that exit.
+ssh_vm bash -s <<'GUEST'
+set -uo pipefail
+apk add --no-cache kexec-tools > /tmp/apk-kexec.log 2>&1 || true
+cat /tmp/apk-kexec.log
+command -v kexec >/dev/null
+GUEST
+echo KEXEC_TOOLS_OK
 ssh_vm 'mkdir -p /boot/nokvm-rescue /root/nokvm-rescue /root/nokvm-reinstall'
 scp -P "$PORT" -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=yes \
   -o "UserKnownHostsFile=$TMP/known" \
@@ -74,8 +81,9 @@ scp -P "$PORT" -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=yes \
 tar -C "$ROOT" --exclude .git -czf - . | ssh_vm 'tar -C /root/nokvm-reinstall -xzf -'
 ssh_vm 'chmod 755 /root/nokvm-reinstall/bin/nokvm-reinstall'
 before=$(ssh_vm 'cat /proc/sys/kernel/random/boot_id')
-ssh_vm '/root/nokvm-reinstall/bin/nokvm-reinstall entry kexec check' | tee "$TMP/check.txt"
+ssh_vm '/root/nokvm-reinstall/bin/nokvm-reinstall entry kexec check' >"$TMP/check.txt" 2>&1
 grep -q 'not an automatic one-shot GRUB rollback' "$TMP/check.txt"
+cat "$TMP/check.txt"
 ssh_vm '/root/nokvm-reinstall/bin/nokvm-reinstall entry kexec load'
 ssh_vm '/root/nokvm-reinstall/bin/nokvm-reinstall entry kexec unload'
 ssh_vm '/root/nokvm-reinstall/bin/nokvm-reinstall entry kexec load'

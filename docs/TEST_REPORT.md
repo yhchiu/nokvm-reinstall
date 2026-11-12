@@ -65,9 +65,9 @@ filesystem before stopping the installer VM. First boot must show
 | Alpine rescue | BIOS | static | physical | **未測** | |
 | Debian 13 | BIOS | DHCP | physical `sda` | **未測** | |
 | Proxmox VE 9 bridge | n/a | DHCP | QEMU copy of the Debian 13 disk | Pass: kernel `7.0.14-28-pve`, `pveproxy` on `8006`, bridge confirm, 60s timeout rollback, and reboot-while-pending rollback. Address `10.0.2.15/24` via `10.0.2.2` on `eth0`. Source qcow unchanged | host `/root/nokvm-proxmox.log` (not in git) |
-| kexec execute | n/a | DHCP | QEMU | **未測** | |
+| kexec execute | n/a | DHCP | QEMU rescue | Pass: `kexec_load_disabled=0` on the boot command line, check, load, unload, execute. `boot_id` changed and key SSH returned. No GRUB one-shot rollback | host `/root/nokvm-kexec.log` (not in git) |
 | kexec execute | n/a | DHCP | physical | **未測** | |
-| live takeover | n/a | n/a | QEMU | **未測** | |
+| live takeover | n/a | n/a | QEMU copy of the Debian 13 disk | Recorded: sandbox `PoC OK`. Before: kernel `6.12.107+deb13-amd64`, PID 1 `systemd`, systemd 257 (257.13-1~deb13u1). After `daemon-reexec`: PID 1 `/usr/local/sbin/nokvm-takeover-init --reap`, same kernel, secondary SSH still up. Recovery is destroying the VM. Experimental, no rollback. Source qcow unchanged | host `/root/nokvm-takeover.log` (not in git) |
 | live takeover | n/a | n/a | physical | **未測** | |
 | `debian13-remote-install.sh` | BIOS | DHCP | QEMU copy of the Debian 13 disk | Pass: `prepare --network dhcp`, one-shot armed, installer SSH authenticated, reset, original trixie returned, `NEXT_ENTRY_CLEAR`, source qcow unchanged | host `/root/nokvm-distro-rest.log` (not in git) |
 

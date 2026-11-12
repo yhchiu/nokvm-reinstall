@@ -241,6 +241,8 @@ class ExtendedTests(unittest.TestCase):
         self.assertIn('PROXMOX_PACKAGES_INSTALLED', proxmox)
         self.assertIn('SSH never dropped after', proxmox)
         self.assertIn('not an automatic one-shot GRUB rollback', kexec)
+        self.assertIn('KEXEC_TOOLS_OK', kexec)
+        self.assertIn('kexec_load_disabled=0', kexec)
         self.assertIn('I_ACCEPT_UNRECOVERABLE_PID1_FAILURE', live)
         self.assertIn('Live takeover stays experimental', live)
 

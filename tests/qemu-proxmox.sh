@@ -50,13 +50,45 @@ ssh_tty() {
     -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
     root@127.0.0.1 "$@"
 }
+ssh_up() {
+  ssh -p "$PORT" -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+    -o "UserKnownHostsFile=$TMP/known" -o ConnectTimeout=3 -o ConnectionAttempts=1 \
+    root@127.0.0.1 true >/dev/null 2>&1
+}
 wait_ssh() {
   local n
   for n in $(seq 1 "$1"); do
-    if ssh_vm true >/dev/null 2>&1; then return 0; fi
+    if ssh_up; then return 0; fi
     if ! kill -0 "$PID" 2>/dev/null; then return 1; fi
     sleep 2
   done
+  return 1
+}
+# systemctl reboot can leave sshd accepting logins for several seconds.
+# A successful probe during that window is still the old boot.
+reboot_vm() {
+  local label=$1 dropped=0 n
+  ssh_vm 'systemctl reboot' || true
+  for n in $(seq 1 45); do
+    if ! ssh_up; then
+      dropped=1
+      break
+    fi
+    sleep 2
+  done
+  [[ $dropped -eq 1 ]] || { echo "SSH never dropped after $label" >&2; exit 1; }
+  wait_ssh 150 || { echo "SSH did not return after $label" >&2; ssh_vm true || true; exit 1; }
+}
+wait_one_default() {
+  local n
+  for n in $(seq 1 30); do
+    if ssh_vm 'test "$(ip -4 route show default | wc -l | tr -d "[:space:]")" = 1'; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo 'Default route did not settle to one' >&2
+  ssh_vm 'ip -4 route' || true
   return 1
 }
 wait_ssh 150 || { echo 'Debian SSH never started' >&2; exit 1; }
@@ -76,8 +108,8 @@ apt-get -o Acquire::ForceIPv4=true install -y curl ca-certificates
 /root/nokvm-reinstall/bin/nokvm-reinstall proxmox prepare-kernel
 GUEST
 echo PROXMOX_KERNEL_PREPARED
-ssh_vm 'systemctl reboot' || true
-wait_ssh 150 || { echo 'SSH did not return after the PVE kernel reboot' >&2; exit 1; }
+reboot_vm 'the PVE kernel reboot'
+wait_one_default || exit 1
 kernel=$(ssh_vm 'uname -r')
 printf 'kernel %s\n' "$kernel"
 [[ $kernel == *-pve ]] || { echo 'Not running a Proxmox kernel' >&2; exit 1; }
@@ -87,8 +119,17 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 printf 'postfix postfix/main_mailer_type select No configuration\npostfix postfix/mailname string vm-e2e.example\n' | debconf-set-selections
 /root/nokvm-reinstall/bin/nokvm-reinstall proxmox install
-/root/nokvm-reinstall/bin/nokvm-reinstall proxmox verify
 GUEST
+echo PROXMOX_PACKAGES_INSTALLED
+# ifupdown2 reloads networking during install and can leave two default
+# routes until the next boot. verify and bridge-apply both refuse that.
+reboot_vm 'the package reboot'
+wait_one_default || exit 1
+kernel=$(ssh_vm 'uname -r')
+printf 'kernel %s\n' "$kernel"
+[[ $kernel == *-pve ]] || { echo 'Not running a Proxmox kernel after package install' >&2; exit 1; }
+ssh_vm '/root/nokvm-reinstall/bin/nokvm-reinstall proxmox verify'
+echo PROXMOX_VERIFY_OK
 for _ in $(seq 1 60); do
   if ssh_vm 'ss -ltn | grep -q ":8006"'; then echo PROXMOX_8006_OK; break; fi
   sleep 2
@@ -182,8 +223,7 @@ ssh_vm "/root/nokvm-reinstall/bin/nokvm-reinstall proxmox bridge-plan --interfac
 apply_bridge 300
 wait_pending || { echo 'Reboot test did not become pending' >&2; exit 1; }
 ssh_vm 'systemctl is-enabled --quiet nokvm-bridge-rollback-boot.timer'
-ssh_vm 'systemctl reboot' || true
-wait_ssh 150 || { echo 'SSH did not return after the pending-bridge reboot' >&2; exit 1; }
+reboot_vm 'the pending-bridge reboot'
 rolled=0
 for _ in $(seq 1 70); do
   if ssh_vm 'test ! -e /var/lib/nokvm-reinstall/proxmox/bridge.pending && grep -qx rolled-back /var/lib/nokvm-reinstall/proxmox/bridge.status'; then

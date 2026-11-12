@@ -238,6 +238,8 @@ class ExtendedTests(unittest.TestCase):
             self.assertIn('YES_ON_EPHEMERAL_DISK', text)
             self.assertNotIn('/dev/sda', text)
         self.assertIn('BRIDGE_REBOOT_ROLLBACK_OK', proxmox)
+        self.assertIn('PROXMOX_PACKAGES_INSTALLED', proxmox)
+        self.assertIn('SSH never dropped after', proxmox)
         self.assertIn('not an automatic one-shot GRUB rollback', kexec)
         self.assertIn('I_ACCEPT_UNRECOVERABLE_PID1_FAILURE', live)
         self.assertIn('Live takeover stays experimental', live)

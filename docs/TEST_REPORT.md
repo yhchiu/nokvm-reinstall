@@ -1,4 +1,4 @@
-# Test report — 2026-11-11
+# Test report — 2026-11-12
 
 Base commit: `98f88c22311f78f674eb950582abcc25fa15e780`.
 HEAD when `git fsck --full` was re-run: `42788bd6a80e328838cada28cff0e7394d609a03`.
@@ -64,7 +64,7 @@ filesystem before stopping the installer VM. First boot must show
 | Alpine rescue | BIOS | DHCP | physical GRUB one-shot | **未測** | |
 | Alpine rescue | BIOS | static | physical | **未測** | |
 | Debian 13 | BIOS | DHCP | physical `sda` | **未測** | |
-| Proxmox VE 9 bridge | n/a | DHCP | QEMU | **未測** | |
+| Proxmox VE 9 bridge | n/a | DHCP | QEMU copy of the Debian 13 disk | Pass: kernel `7.0.14-28-pve`, `pveproxy` on `8006`, bridge confirm, 60s timeout rollback, and reboot-while-pending rollback. Address `10.0.2.15/24` via `10.0.2.2` on `eth0`. Source qcow unchanged | host `/root/nokvm-proxmox.log` (not in git) |
 | kexec execute | n/a | DHCP | QEMU | **未測** | |
 | kexec execute | n/a | DHCP | physical | **未測** | |
 | live takeover | n/a | n/a | QEMU | **未測** | |
@@ -87,6 +87,13 @@ so finalize copies signed shim and GRUB to `EFI/BOOT` with a small
 
 `make check` does not show that an untested row boots. kexec does not have
 GRUB's one-shot rollback. Live takeover stays experimental.
+
+ifupdown2's first network reload during `proxmox install` can leave two
+IPv4 default routes, and `systemctl reboot` can leave sshd accepting
+logins until the old boot actually stops. The QEMU script waits for SSH
+to drop and for exactly one default route before `proxmox verify` and
+the bridge steps. A later cold boot of that disk also had one default
+route and `8006` listening.
 
 ## QEMU failure injection
 

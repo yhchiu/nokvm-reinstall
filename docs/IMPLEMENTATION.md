@@ -121,8 +121,10 @@ rebooted. Ubuntu 24.04, AlmaLinux 9.8, and Rocky Linux 9.8 have since passed
 the same BIOS and UEFI DHCP first-boot check, including DNS. An install
 killed during `debootstrap` did not boot, and the original
 `debian13-remote-install.sh` one-shot was consumed inside a disposable
-Debian VM. Proxmox, kexec, and live takeover have not had that boot check.
-See `docs/TEST_REPORT.md`.
+Debian VM. A copy of that Debian disk then installed Proxmox VE 9,
+confirmed `vmbr0`, and rolled the bridge back on a timeout and on a
+reboot while the change was still pending. kexec and live takeover have
+not had that boot check. See `docs/TEST_REPORT.md`.
 
 ### Release gate
 

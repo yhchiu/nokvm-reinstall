@@ -246,6 +246,10 @@ class ExtendedTests(unittest.TestCase):
         self.assertIn('not an automatic one-shot GRUB rollback', kexec)
         self.assertIn('KEXEC_TOOLS_OK', kexec)
         self.assertIn('kexec_load_disabled=0', kexec)
+        self.assertIn('system_reset', kexec)
+        self.assertIn('KEXEC_RESET_OK', kexec)
+        product = (ROOT / 'entry/kexec.sh').read_text()
+        self.assertIn("--command-line='rdinit=/init kexec_load_disabled=0'", product)
         self.assertIn('I_ACCEPT_UNRECOVERABLE_PID1_FAILURE', live)
         self.assertIn('Live takeover stays experimental', live)
 

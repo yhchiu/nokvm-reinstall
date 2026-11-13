@@ -53,8 +53,13 @@ Usage: rescue/build.sh check|prepare|status|arm|disarm|cleanup [options]
 Environment:
   NOKVM_RESCUE_WORK       Artifact directory (default /root/nokvm-rescue)
   NOKVM_RESCUE_BOOT       Kernel and initramfs directory (default /boot/nokvm-rescue)
+  SOURCE_DATE_EPOCH       Seconds written as every archive member mtime
+  NOKVM_RESCUE_HOSTKEY    Existing ed25519 private key to embed (optional)
+  NOKVM_RESCUE_ROOT_HASH  SHA-512 crypt hash for root (optional)
 A non-default boot directory is a side build: prepare does not edit host GRUB
 and arm is refused.
+The same operator key, network settings, epoch, host key and root hash produce
+the same initramfs. A different host key or network configuration does not.
 
 Commands never reboot, erase, repartition or format any disks.
 WARNING: the full rescue kernel/module/rootfs artifact is large; ensure
@@ -149,18 +154,54 @@ verify_key() {
 }
 
 fetch_base() {
-    local root=$1 file="alpine-minirootfs-${NR_VERSION}-${NR_ARCH}.tar.gz" url hash
+    local root=$1 file="alpine-minirootfs-${NR_VERSION}-${NR_ARCH}.tar.gz" url hash pinned pinfile
     local rel="${NR_SOURCE}/${NR_BRANCH}/releases/${NR_ARCH}"
+    pinfile="$HERE/rescue/${file}.sha256"
+    [[ -f $pinfile && ! -L $pinfile ]] || nr_die "Missing pinned Alpine checksum: $pinfile"
+    pinned=$(awk -v f="$file" '$2==f || $2=="*"f {print $1; exit}' "$pinfile")
+    pinned=${pinned,,}
+    [[ $pinned =~ ^[a-f0-9]{64}$ ]] || nr_die 'Pinned Alpine checksum is invalid'
     mkdir -p "$NR_WORK/cache"
     url="$rel/$file"
     curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$url.sha256" -o "$NR_WORK/cache/$file.sha256"
     hash=$(awk -v f="$file" '$2==f || $2=="*"f {print $1; exit}' "$NR_WORK/cache/$file.sha256")
-    [[ $hash =~ ^[a-fA-F0-9]{64}$ ]] || nr_die 'Alpine release checksum not found'
+    hash=${hash,,}
+    [[ $hash =~ ^[a-f0-9]{64}$ ]] || nr_die 'Alpine release checksum not found'
+    [[ $hash == "$pinned" ]] || nr_die 'Alpine mirror checksum does not match the pinned checksum'
     curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$url" -o "$NR_WORK/cache/$file"
-    nr_sha256 "$NR_WORK/cache/$file" "$hash"
-    # Official release tarball, verified using same-mirror manifest and TLS.
+    nr_sha256 "$NR_WORK/cache/$file" "$pinned"
+    # Official release tarball. The in-tree pin must match the mirror manifest.
     tar --numeric-owner -xzf "$NR_WORK/cache/$file" -C "$root"
-    printf '%s  %s\n' "$hash" "$file" > "$NR_WORK/alpine-source.sha256"
+    printf '%s  %s\n' "$pinned" "$file" > "$NR_WORK/alpine-source.sha256"
+}
+
+# Drop files whose contents depend on the build clock or the build host.
+# Rescue networking rewrites resolv.conf from the saved configuration.
+clear_build_residue() {
+    local root=$1 dir
+    rm -rf "$root/var/cache/apk"/*
+    rm -f "$root/var/log/apk.log"
+    for dir in "$root/tmp" "$root/run" "$root/var/tmp"; do
+        [[ -d $dir ]] || continue
+        find "$dir" -mindepth 1 -delete
+    done
+    printf '# nameserver is written at boot\n' > "$root/etc/resolv.conf"
+    chmod 644 "$root/etc/resolv.conf"
+}
+
+pack_initramfs() {
+    local root=$1 dest=$2 help
+    help=$(cpio --help 2>&1 || true)
+    [[ $help == *--reproducible* ]] || nr_die 'GNU cpio --reproducible is required'
+    if [[ -n ${SOURCE_DATE_EPOCH:-} ]]; then
+        [[ $SOURCE_DATE_EPOCH =~ ^[0-9]+$ ]] || nr_die 'SOURCE_DATE_EPOCH must be a non-negative integer'
+        find "$root" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
+    fi
+    # Sorted names, stable inode numbers and no gzip timestamp.
+    (
+        cd "$root" || exit 1
+        find . -print0 | LC_ALL=C sort -z | cpio --null --quiet --reproducible -o -H newc
+    ) | gzip -n -1 > "$dest"
 }
 
 stage_rpm_runtime() {
@@ -260,14 +301,30 @@ AllowAgentForwarding no
 UsePAM no
 Subsystem sftp internal-sftp
 SSHCFG
-    ssh-keygen -q -t ed25519 -N '' -f "$root/etc/ssh/ssh_host_ed25519_key"
+    if [[ -n ${NOKVM_RESCUE_HOSTKEY:-} ]]; then
+        [[ -f $NOKVM_RESCUE_HOSTKEY && ! -L $NOKVM_RESCUE_HOSTKEY ]] || nr_die 'NOKVM_RESCUE_HOSTKEY must be a regular private key'
+        [[ -f ${NOKVM_RESCUE_HOSTKEY}.pub && ! -L ${NOKVM_RESCUE_HOSTKEY}.pub ]] || nr_die 'NOKVM_RESCUE_HOSTKEY.pub is missing'
+        install -m 600 "$NOKVM_RESCUE_HOSTKEY" "$root/etc/ssh/ssh_host_ed25519_key"
+        install -m 644 "${NOKVM_RESCUE_HOSTKEY}.pub" "$root/etc/ssh/ssh_host_ed25519_key.pub"
+    else
+        ssh-keygen -q -t ed25519 -N '' -f "$root/etc/ssh/ssh_host_ed25519_key"
+    fi
     ssh-keygen -lf "$root/etc/ssh/ssh_host_ed25519_key.pub" > "$NR_WORK/rescue-hostkey-fingerprint.txt"
     cp "$root/etc/ssh/ssh_host_ed25519_key.pub" "$NR_WORK/rescue-hostkey.pub"
-    # Root must not be locked: a random unusable password hash, with password SSH disabled.
-    local random passhash
-    random=$(openssl rand -hex 32)
-    passhash=$(printf '%s' "$random" | openssl passwd -6 -stdin)
-    unset random
+    # Password SSH is disabled. The default hash is random so it cannot be guessed.
+    # A caller who needs a repeatable image supplies the same hash twice.
+    local passhash
+    if [[ -n ${NOKVM_RESCUE_ROOT_HASH:-} ]]; then
+        local hash_re='^\$6\$[A-Za-z0-9./$]{20,140}$'
+        [[ $NOKVM_RESCUE_ROOT_HASH =~ $hash_re ]] || nr_die 'NOKVM_RESCUE_ROOT_HASH must be one SHA-512 crypt hash'
+        [[ $NOKVM_RESCUE_ROOT_HASH != *:* && $NOKVM_RESCUE_ROOT_HASH != *[[:space:]]* ]] || nr_die 'NOKVM_RESCUE_ROOT_HASH must be one SHA-512 crypt hash'
+        passhash=$NOKVM_RESCUE_ROOT_HASH
+    else
+        local random
+        random=$(openssl rand -hex 32)
+        passhash=$(printf '%s' "$random" | openssl passwd -6 -stdin)
+        unset random
+    fi
     sed -i "s|^root:[^:]*:|root:${passhash}:|" "$root/etc/shadow"
     chmod 600 "$root/etc/shadow"
     if [[ -n $NR_RPM_RUNTIME || -n $NR_RPM_SHA || -n $NR_RPM_DISTRO ]]; then
@@ -275,7 +332,8 @@ SSHCFG
     fi
     # Never bundle old host mounts, OS secrets, or the downloaded tarball.
     # cpio's newc format is supported by the Linux kernel initramfs unpacker.
-    (cd "$root" && find . -print0 | cpio --null --quiet -o -H newc | gzip -1 > "$NR_BOOT/initramfs-rescue.gz")
+    clear_build_residue "$root"
+    pack_initramfs "$root" "$NR_BOOT/initramfs-rescue.gz"
     nr_require sha256sum
     (cd "$NR_BOOT" && sha256sum vmlinuz-lts initramfs-rescue.gz) > "$NR_WORK/boot.sha256"
     size=$(stat -c '%s' "$NR_BOOT/initramfs-rescue.gz")

@@ -175,6 +175,23 @@ class ExtendedTests(unittest.TestCase):
         self.assertIn('NOKVM_RESCUE_BOOT', build)
         self.assertIn('Side build: host GRUB was not modified', build)
         self.assertIn('Refusing to arm a rescue that is not staged in /boot/nokvm-rescue', build)
+        self.assertIn('does not match the pinned checksum', build)
+        self.assertIn('--reproducible', build)
+        self.assertIn('gzip -n', build)
+        self.assertIn('sort -z', build)
+        self.assertIn('SOURCE_DATE_EPOCH', build)
+        self.assertIn('NOKVM_RESCUE_HOSTKEY', build)
+        self.assertIn('NOKVM_RESCUE_ROOT_HASH', build)
+        pin = (ROOT / 'rescue/alpine-minirootfs-3.24.4-x86_64.sha256').read_text(encoding='utf-8')
+        self.assertIn(
+            'cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012',
+            pin,
+        )
+        self.assertIn('alpine-minirootfs-3.24.4-x86_64.tar.gz', pin)
+        repro = (ROOT / 'tests/repro-rescue.sh').read_text(encoding='utf-8')
+        self.assertIn('REPRO_RESCUE_OK', repro)
+        self.assertIn('REPRO_HOSTKEY_DIFFERS', repro)
+        self.assertIn('SOURCE_DATE_EPOCH', repro)
 
     def test_apk_special_mode_fallback_is_exact(self):
         with tempfile.TemporaryDirectory() as d:

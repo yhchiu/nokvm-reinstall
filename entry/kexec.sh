@@ -60,6 +60,7 @@ case "$action" in
     execute)
         (( experimental == 1 )) || nr_die 'Must provide --experimental-execute'
         check
+        nr_confirm_isolate
         nr_confirm 'I ACCEPT KEXEC NETWORK LOSS' || nr_die 'Confirmation declined'
         nr_warn 'Last chance: kernel switch drops all SSH sessions. There is NO guaranteed rollback.'
         nr_confirm 'EXECUTE KEXEC NOW' || nr_die 'Confirmation declined'

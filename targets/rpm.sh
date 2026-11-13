@@ -43,6 +43,7 @@ nr_rpm_bootstrap() {
     source=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE)
     uuid=$(blkid -s UUID -o value "$source")
     [[ -n $uuid ]] || nr_die 'Missing root filesystem UUID'
+    nr_confirm_isolate
     nr_confirm "BOOTSTRAP $DISTRO $source" || nr_die 'Confirmation declined'
     nr_log 'Starting RPM installroot with cryptographic package signature verification'
     # Runtime must be fully resident in RAM, away from target disk.
@@ -180,6 +181,7 @@ nr_rpm_finalize() {
         efi_esp_part=$(lsblk -no PARTN "$espdev" | head -n1)
         [[ $efi_esp_part =~ ^[0-9]+$ ]] || nr_die 'ESP must be a disk partition'
     fi
+    nr_confirm_isolate
     nr_confirm "INSTALL-GRUB $DISK" || nr_die 'Confirmation declined'
     ln -sfn /proc/self/fd /dev/fd
     trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT

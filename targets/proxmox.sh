@@ -243,6 +243,7 @@ bridge_apply() {
     bridge_system_checks
     bridge_check_current
     [[ -n ${SSH_CONNECTION:-} ]] || nr_die 'Apply requires an active SSH session; no console auto-apply'
+    nr_confirm_isolate
     nr_confirm 'APPLY BRIDGE vmbr0' || nr_die 'Confirmation declined'
     install -d -m 700 "$STATE"
     exec 9>/run/nokvm-bridge.lock
@@ -275,7 +276,8 @@ bridge_apply() {
 bridge_confirm() {
     check
     nr_require ip; nr_require flock; nr_require systemctl
-    # Never hold the watchdog lock while waiting for an operator at /dev/tty.
+    # Never hold the watchdog lock while waiting for an operator.
+    nr_confirm_isolate
     nr_confirm 'CONFIRM BRIDGE CONNECTIVITY' || nr_die 'Confirmation declined'
     exec 9>/run/nokvm-bridge.lock
     flock -x 9

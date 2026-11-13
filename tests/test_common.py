@@ -37,3 +37,52 @@ class CommonTests(unittest.TestCase):
         self.assertNotEqual(0, bash('nr_cidr 192.0.2.10/33').returncode)
         self.assertEqual('255.255.255.0', bash('nr_prefix_netmask 24').stdout.strip())
         self.assertEqual('255.255.255.254', bash('nr_prefix_netmask 31').stdout.strip())
+
+    def test_confirm_keeps_the_second_line_when_a_child_reads_stdin(self):
+        script = r"""
+set -euo pipefail
+root=$1
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf 'BOOTSTRAP debian13 /dev/sda1\nINSTALL-GRUB /dev/sda\n' > "$tmp/confirm"
+printf 'eaten-by-child\n' > "$tmp/stdin"
+exec 3<"$tmp/confirm" <"$tmp/stdin"
+# shellcheck disable=SC1090
+source "$root/lib/common.sh"
+nr_confirm 'BOOTSTRAP debian13 /dev/sda1'
+read -r stolen
+test "$stolen" = eaten-by-child
+nr_confirm 'INSTALL-GRUB /dev/sda'
+echo CONFIRM_OK
+"""
+        result = subprocess.run(
+            ['bash', '-c', script, 'confirm-test', str(ROOT)],
+            capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('CONFIRM_OK', result.stdout)
+
+    def test_confirm_isolate_hides_stdin_from_children(self):
+        script = r"""
+set -euo pipefail
+root=$1
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf 'BOOTSTRAP debian13 /dev/sda1\nINSTALL-GRUB /dev/sda\n' > "$tmp/confirm"
+printf 'eaten-by-child\n' > "$tmp/stdin"
+exec 3<"$tmp/confirm" <"$tmp/stdin"
+# shellcheck disable=SC1090
+source "$root/lib/common.sh"
+nr_confirm_isolate
+if read -r stolen; then
+    printf 'child still saw stdin: %s\n' "$stolen" >&2
+    exit 1
+fi
+nr_confirm 'BOOTSTRAP debian13 /dev/sda1'
+nr_confirm 'INSTALL-GRUB /dev/sda'
+echo ISOLATE_OK
+"""
+        result = subprocess.run(
+            ['bash', '-c', script, 'confirm-test', str(ROOT)],
+            capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('ISOLATE_OK', result.stdout)

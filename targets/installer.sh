@@ -178,6 +178,7 @@ bootstrap() {
     IFS=' ' read -r release mirror kernel <<< "$(release_for "$DISTRO")"
     source=$(findmnt -rn -M "$ROOT_DIR" -o SOURCE)
     [[ ! -f $ROOT_DIR/etc/os-release ]] || nr_die 'Target already contains an OS; refuse to overwrite'
+    nr_confirm_isolate
     nr_confirm "BOOTSTRAP $DISTRO $source" || nr_die 'Confirmation declined'
     nr_log "Bootstrapping $DISTRO on $source (no partitioning/formatting)"
     debootstrap --arch amd64 --variant=minbase "$release" "$ROOT_DIR" "$mirror"
@@ -248,6 +249,7 @@ finalize() {
         [[ -n $espuuid ]] || nr_die 'Missing ESP UUID'
         printf 'UUID=%s /boot/efi vfat umask=0077 0 1\n' "$espuuid" >> "$ROOT_DIR/etc/fstab"
     fi
+    nr_confirm_isolate
     nr_confirm "INSTALL-GRUB $DISK" || nr_die 'Confirmation declined'
     trap 'cleanup_target_mounts "$ROOT_DIR"' EXIT
     prepare_target_mounts "$ROOT_DIR"

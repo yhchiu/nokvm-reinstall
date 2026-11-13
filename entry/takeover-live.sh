@@ -97,6 +97,7 @@ live_cleanup() {
     nr_root
     [[ $(ps -p 1 -o comm=) == systemd ]] || nr_die 'Cleanup unavailable after a real PID 1 replacement'
     mountpoint -q "$RAM" || nr_die 'No takeover RAM staging mount'
+    nr_confirm_isolate
     nr_confirm 'REMOVE UNUSED RAM TAKEOVER STAGE' || nr_die 'Confirmation declined'
     if [[ -s $RAM/run/takeover-sshd.pid ]]; then
         kill "$(cat "$RAM/run/takeover-sshd.pid")" 2>/dev/null || :
@@ -119,6 +120,7 @@ live_execute() {
     local init
     init=$(readlink /proc/1/exe)
     [[ ! -L $init ]] || nr_die 'Unexpected symlink for real init executable'
+    nr_confirm_isolate
     nr_confirm 'I ACCEPT POSSIBLE KERNEL PANIC' || nr_die 'Confirmation declined'
     nr_confirm 'REPLACE LIVE PID1 NOW' || nr_die 'Confirmation declined'
     nr_warn 'No guaranteed return to original PID 1. Attempting re-exec now.'

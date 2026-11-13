@@ -60,11 +60,21 @@ Name=$iface
 EOF_LINK
 }
 nr_safe_iface() { [[ $1 =~ ^[a-zA-Z0-9_.:-]{1,15}$ && $1 != *..* ]]; }
+# Confirmation stays on fd 3. Child processes inherit stdin, so an installer
+# that leaves the operator's answers on stdin will lose the next answer to
+# debootstrap, apt, or debconf. Tests open fd 3 themselves; operators get it
+# from the terminal inside nr_confirm_isolate.
+nr_confirm_isolate() {
+    if ! { true <&3; } 2>/dev/null; then
+        exec 3</dev/tty || nr_die 'Confirmation requires a terminal'
+    fi
+    exec </dev/null
+}
 nr_confirm() {
     # Never accept just -y for overwriting a target disk.
     local expected=$1 response
     printf 'Type exactly "%s" to continue: ' "$expected" >&2
-    IFS= read -r response </dev/tty || return 1
+    IFS= read -r response <&3 || return 1
     [[ $response == "$expected" ]]
 }
 nr_sha256() {

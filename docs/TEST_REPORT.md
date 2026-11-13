@@ -156,3 +156,47 @@ and again at `895ba0af54a330a7014d01abed2efc9933556d1c`.
 The physical host was Debian 13 after the disk install. kexec returned to
 that system. Live takeover then replaced PID 1 and closed port 22. The
 rescue SSH on TCP 2222 was still up. That state has no rollback.
+
+## Rerun on 2026-11-13
+
+The physical host was still the old takeover PID 1, which does not reboot
+on `SIGTERM`. `reboot -f` returned to the Debian 13 disk: PID 1
+`/sbin/init`, kernel `6.12.107+deb13-amd64`, no `/sys/firmware/efi`, host
+key `SHA256:<redacted-hostkey-1>`. `make check` then
+passed 30 Python tests, `bash -n`, and ShellCheck. KVM still comes from a
+host-local `/usr/local/bin/qemu-system-x86_64` wrapper that adds
+`-accel kvm`. That wrapper is not in this repository.
+
+`NOKVM_RUN_REPRO=YES tests/repro-rescue.sh` built the rescue twice with the
+same operator key, DHCP settings, `SOURCE_DATE_EPOCH=1700000000`, host key,
+and root hash. Both initramfs hashes matched (`REPRO_RESCUE_OK`). A third
+build with another host key did not (`REPRO_HOSTKEY_DIFFERS`). The Alpine
+minirootfs pin is
+`cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012`.
+Log: `/root/nokvm-repro.log` (not in git).
+
+The QEMU rerun used new qcow2 files only. Logs: `/root/nokvm-qemu-run.log`,
+`/root/nokvm-qemu-run2.log`, and `/root/nokvm-qemu-run3.log` (not in git).
+Every install printed `DNS_OK` and `QEMU full-install E2E PASS`.
+
+| Distro | Firmware | Result |
+| --- | --- | --- |
+| Debian 13 | BIOS | Pass, 2026-11-13T12:35:14Z |
+| Debian 13 | UEFI | Pass, 2026-11-13T13:32:07Z |
+| Ubuntu 24.04 | BIOS | Pass, 2026-11-13T12:39:58Z |
+| Ubuntu 24.04 | UEFI | Pass, 2026-11-13T13:36:46Z |
+| AlmaLinux 9.8 | BIOS | Pass, 2026-11-13T13:05:40Z |
+| AlmaLinux 9.8 | UEFI | Pass, 2026-11-13T13:15:29Z |
+| Rocky Linux 9.8 | BIOS | Pass, 2026-11-13T13:21:19Z |
+| Rocky Linux 9.8 | UEFI | Pass, 2026-11-13T13:26:34Z |
+
+The AlmaLinux and Rocky runtimes were built again from the same official
+digests recorded above. Proxmox was not installed again.
+
+`tests/qemu-kexec.sh` printed `KEXEC_QEMU_PASS` and `KEXEC_RESET_OK` for a
+copy of the Debian 13 BIOS disk. GRUB files and `PRETTY_NAME` matched after
+`system_reset`. `tests/qemu-takeover-live.sh` printed `TAKEOVER_REBOOT_OK`
+for that Debian disk and for the Ubuntu 24.04 BIOS disk. Both came back
+with the same `PRETTY_NAME` after `kill -TERM 1`. The source qcow files
+were unchanged. Physical UEFI, and a physical takeover that reboots on
+`SIGTERM`, are still not done. This tree is not production-ready.

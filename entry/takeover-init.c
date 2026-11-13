@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/reboot.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -26,15 +27,29 @@ static void die(const char *message) {
     for (;;) pause();
 }
 
+static void reboot_machine(void) {
+    sync();
+    reboot(RB_AUTOBOOT);
+    /* PID 1 must not exit if the reboot syscall fails. */
+    for (;;) pause();
+}
+
 static void reap(void) {
     sigset_t mask;
+    siginfo_t info;
     sigemptyset(&mask);
     sigaddset(&mask, SIGCHLD);
+    sigaddset(&mask, SIGTERM);
+    sigaddset(&mask, SIGINT);
     if (sigprocmask(SIG_BLOCK, &mask, NULL) < 0) die("sigprocmask");
     for (;;) {
         int status;
         while (waitpid(-1, &status, WNOHANG) > 0) { }
-        if (sigwaitinfo(&mask, NULL) < 0 && errno != EINTR) die("sigwaitinfo");
+        if (sigwaitinfo(&mask, &info) < 0) {
+            if (errno == EINTR) continue;
+            die("sigwaitinfo");
+        }
+        if (info.si_signo == SIGTERM || info.si_signo == SIGINT) reboot_machine();
     }
 }
 

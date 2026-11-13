@@ -251,7 +251,13 @@ class ExtendedTests(unittest.TestCase):
         product = (ROOT / 'entry/kexec.sh').read_text()
         self.assertIn("--command-line='rdinit=/init kexec_load_disabled=0'", product)
         self.assertIn('I_ACCEPT_UNRECOVERABLE_PID1_FAILURE', live)
+        self.assertIn('TAKEOVER_REBOOT_OK', live)
         self.assertIn('Live takeover stays experimental', live)
+        takeover = (ROOT / 'entry/takeover-live.sh').read_text(encoding='utf-8')
+        self.assertIn('Insufficient RAM', takeover)
+        helper = (ROOT / 'entry/takeover-init.c').read_text(encoding='utf-8')
+        self.assertIn('RB_AUTOBOOT', helper)
+        self.assertIn('SIGTERM', helper)
 
 
 if __name__ == '__main__':

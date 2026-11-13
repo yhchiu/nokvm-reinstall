@@ -1,24 +1,47 @@
 # nokvm-reinstall
 
-> **Development status (2026-11-12):** The original Debian 13 installer path
-> is preserved. An experimental RAM rescue has completed QEMU BIOS installs
-> of Debian 13, Ubuntu 24.04, AlmaLinux 9.8, and Rocky Linux 9.8 through
-> first-boot SSH and DNS on both BIOS and UEFI. Static-IP rescue SSH, a
-> bad boot checksum, low RAM, a wrong-disk finalize, an interrupted
+> **Development status (2026-11-13):** The original Debian 13 installer path
+> is preserved. QEMU BIOS and UEFI first-boot SSH and DNS passed for Debian
+> 13, Ubuntu 24.04, AlmaLinux 9.8, and Rocky Linux 9.8. Static-IP rescue SSH,
+> a bad boot checksum, low RAM, a wrong-disk finalize, an interrupted
 > install, and GRUB one-shot consumption were also checked in QEMU. A
 > disposable Debian 13 VM installed Proxmox VE 9, confirmed a bridge, and
-> rolled it back on both a timeout and a reboot. QEMU kexec switched
-> the rescue kernel and SSH returned; it has no GRUB one-shot rollback.
-> Live takeover in a disposable Debian VM replaced PID 1 and the secondary
-> SSH session stayed up. It remains experimental.
-> The physical DHCP and static one-shot rescues returned to Debian 12.
-> That static rescue then replaced the disk with Debian 13; first-boot SSH,
-> the static address, and DNS succeeded. Physical kexec switched to the
-> rescue kernel and a reboot returned to Debian 13; it has no GRUB one-shot
-> rollback. Physical live takeover then replaced PID 1. Port 22 closed and
-> the rescue SSH on port 2222 stayed up. Takeover remains experimental. See
-> [Implementation status](docs/IMPLEMENTATION.md) and
-> [test report](docs/TEST_REPORT.md). This tree is not production-ready.
+> rolled it back on both a timeout and a reboot. QEMU kexec returned to the
+> disk bootloader after `system_reset`. QEMU takeover on Debian 13 and
+> Ubuntu 24.04 returned to the same system after `SIGTERM` to PID 1.
+> On this BIOS host, a GRUB one-shot rescue returned to the disk bootloader,
+> a confirmed Debian 13 install booted with the static address and DNS,
+> kexec returned by reboot, and takeover returned by `SIGTERM`. kexec and
+> takeover stay opt-in and are not the default. This Supermicro X8DTN uses
+> an AMI BIOS that cannot boot UEFI, so the physical UEFI round was not
+> run. See [Implementation status](docs/IMPLEMENTATION.md),
+> [test report](docs/TEST_REPORT.md), and
+> [privileged-operations review](docs/PRIVILEGED_REVIEW.md).
+> This tree is not production-ready.
+
+## Support scope
+
+A supported path has one successful proof, and a reboot returns to the disk
+bootloader after success or failure. kexec and takeover require typed
+confirmation and are not the default. Recovery is a reboot into the existing
+boot menu. kexec has no GRUB one-shot. Takeover has no live undo.
+
+Proven on disposable QEMU disks: Debian 13, Ubuntu 24.04, AlmaLinux 9.8, and
+Rocky Linux 9.8, BIOS and UEFI, through first-boot SSH and DNS. The Proxmox
+VE 9 bridge confirm, timeout rollback, and reboot-while-pending rollback stay
+at that earlier QEMU result. Proxmox was not installed on this physical disk.
+
+Proven on this machine, BIOS only: Intel 82576 (`8086:10c9`, `igb`, one port
+with carrier), ICH10 `ata_piix`, disk `sda` ST500NM0011 WWN
+`<redacted-wwn>`. The GRUB one-shot rescue, the Debian 13 static
+install, the kexec reboot, and the takeover `SIGTERM` reboot all returned to
+the disk system.
+
+Not in this release: Secure Boot, RAID, LVM, automatic partitioning, more
+than one NIC with carrier, and physical Ubuntu, AlmaLinux, Rocky, or Proxmox.
+Physical UEFI is also not in this release. Supermicro states that X8 AMI BIOS
+has no UEFI mode and no BIOS update that adds it. Details are in the test
+report.
 
 ## Multi-distro extension (experimental)
 

@@ -198,5 +198,27 @@ copy of the Debian 13 BIOS disk. GRUB files and `PRETTY_NAME` matched after
 `system_reset`. `tests/qemu-takeover-live.sh` printed `TAKEOVER_REBOOT_OK`
 for that Debian disk and for the Ubuntu 24.04 BIOS disk. Both came back
 with the same `PRETTY_NAME` after `kill -TERM 1`. The source qcow files
-were unchanged. Physical UEFI, and a physical takeover that reboots on
-`SIGTERM`, are still not done. This tree is not production-ready.
+were unchanged. The BIOS physical round is the next section. This tree is
+not production-ready.
+
+## BIOS physical round on 2026-11-13
+
+The host is Supermicro X8DTN, AMI BIOS `080015` dated 2009-08-04. There is
+no `/sys/firmware/efi`. The uplink with carrier is `eth0`, Intel 82576
+`8086:10c9`, driver `igb`, MAC `02:00:00:00:00:01`. The second port
+`enp10s0f1` (`02:00:00:00:00:02`) is down and was not used. The disk is
+`sda` ST500NM0011, WWN `<redacted-wwn>`, behind ICH10 `ata_piix`.
+There is no IPMI tool and no BMC path was used.
+
+| Step | Result |
+| --- | --- |
+| GRUB one-shot rescue | Pass. Alpine 3.24.4, kernel `6.18.63-0-lts`, `eth0` `203.0.113.10/29`, `sda` WWN `<redacted-wwn>`. Rescue host key `SHA256:<redacted-rescue-hostkey-1>`. After prepare, `grub.cfg` was `b426363b14f19de101c2cba4f2d50284228b3360829c0922525f889a9079ce88` and `40_custom` was `72ab15829a9b9fd866f324701a492e36226666e648b8ca6cc456eda1ad73945b`. `reboot -f` returned to the Debian 13 that was on the disk then (root UUID `<redacted-root-uuid-1>`) with those same GRUB hashes. `grub-editenv list` showed an empty `next_entry`. That disk was overwritten next, so those hashes are historical |
+| Debian 13 reinstall | Pass. WWN and model were checked before `parted`. Typed confirms were `BOOTSTRAP debian13 /dev/sda1` and `INSTALL-GRUB /dev/sda`. New root UUID `<redacted-root-uuid-2>`, GRUB `i386-pc` (`grub-pc` `2.12-9+deb13u2`). `PRETTY_NAME` Debian GNU/Linux 13 (trixie), kernel `6.12.107+deb13-amd64`, PID 1 `/sbin/init`. `eth0` `203.0.113.10/29` via `203.0.113.9`, `nameserver 1.1.1.1`, `getent` of `deb.debian.org` printed `DNS_OK`. Host key `SHA256:<redacted-hostkey-2>`. The previous host key and root UUID are gone |
+| kexec | Pass. Side build only. GRUB was not armed. Command line `rdinit=/init kexec_load_disabled=0`. Rescue kernel `6.18.63-0-lts`, rescue host key `SHA256:<redacted-rescue-hostkey-2>`. Reboot printed `KEXEC_PHYSICAL_OK` and returned the same Debian host key. `grub.cfg` `53efc685759256e28adee4d5cea47d33e6d00914956615a7d12da8e1c142a785` and `40_custom` `894dd8e4ca1bb62e055f674f9390a39c4643ebdd1014702feef000c47e36a003` matched before and after. `grub-editenv list` was empty |
+| takeover | Pass. The first `live-prepare` failed with `ENOSPC` because `du -sk` does not follow a symlink at `/root/nokvm-rescue/rootfs`, so the tmpfs was too small. A bind mount of the real rootfs made `du` report 256072 KiB, with 15817612 KiB available. Prepare then printed `PREPARE_OK`. Port 2222 used the rescue host key above. After `live-execute`, PID 1 was `nokvm-takeover-init --reap` and the kernel was still `6.12.107+deb13-amd64`. `kill -TERM 1` dropped the session. The next poll of port 22 was the Debian host key, PID 1 `systemd`, the same address, and the same two GRUB hashes. `TAKEOVER_PHYSICAL_OK` |
+
+Physical UEFI was not run. Supermicro FAQ 20480 says the X8 AMI BIOS does
+not support UEFI, and FAQ 17261 says there is no UEFI BIOS update for the
+X8DTx boards. Installing a GPT/ESP system and rebooting would leave this
+firmware with nothing it can boot, and this host has no IPMI console. That
+row is not a pass. This tree is not production-ready.

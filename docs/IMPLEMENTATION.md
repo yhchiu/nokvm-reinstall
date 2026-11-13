@@ -92,12 +92,13 @@ live-cleanup` (typed confirmation).
 confirmations, and an existing RAM stage. It bind-mounts the helper onto
 systemd's executable path, calls `systemctl daemon-reexec`, and the helper
 *attempts* `pivot_root` into RAM before becoming PID 1. The technique depends
-on systemd implementation details and can fail or panic. Success is **not
-validated**. There is no live rollback to the old init.
+on systemd implementation details and can fail or panic. `SIGTERM` or
+`SIGINT` to that PID 1 calls `reboot(RB_AUTOBOOT)`. That reboot returned to
+the disk system on QEMU Debian 13, QEMU Ubuntu 24.04, and this BIOS host.
+There is no live rollback to the old init. Takeover is not the default path.
 
 The prior `takeover simulate` remains a fully isolated mount/PID-namespace
-proof-of-concept and is the only recommended takeover test until VM evidence
-is available.
+proof-of-concept.
 
 ## Test evidence and remaining work
 
@@ -127,24 +128,43 @@ reboot while the change was still pending. QEMU kexec then switched to
 the rescue kernel and the same key SSH session came back; that path has
 no GRUB one-shot rollback. The rescue kernel leaves `kexec_load`
 disabled unless the boot command line sets `kexec_load_disabled=0`.
-Live takeover on another copy of the Debian disk replaced PID 1 with
-the static helper and left the kernel unchanged. Recovery from that VM
-is to destroy it. The physical host has since booted a BIOS Debian 13
-install from the static rescue, with the static address and DNS. Physical
-kexec switched that host to the rescue kernel and a reboot returned to
-Debian 13; there is no GRUB one-shot rollback. Physical live takeover then
-replaced PID 1. The original SSH port closed, and the rescue SSH on port
-2222 stayed up. Recovery from that state is a remote reinstall. See
-`docs/TEST_REPORT.md`.
+Live takeover on copies of the Debian 13 and Ubuntu 24.04 disks replaced
+PID 1, then `SIGTERM` rebooted each copy back to the same installed system.
+The physical BIOS host has since booted a Debian 13 install from the rescue,
+with the static address and DNS. Physical kexec switched that host to the
+rescue kernel and a reboot returned to Debian 13. There is no GRUB one-shot
+for kexec. Physical takeover then replaced PID 1, and `SIGTERM` rebooted
+back to the same Debian 13 host key and GRUB files. See `docs/TEST_REPORT.md`.
+
+## Support scope for this machine
+
+| Item | Recorded value |
+| --- | --- |
+| Board | Supermicro X8DTN |
+| Firmware | AMI BIOS `080015`, 2009-08-04. No `/sys/firmware/efi` |
+| NIC | Intel 82576 `8086:10c9`, driver `igb`. Carrier on `eth0` `02:00:00:00:00:01` only. `enp10s0f1` is down |
+| Disk | `sda` ST500NM0011, WWN `<redacted-wwn>`, ICH10 `ata_piix` |
+| Address | `203.0.113.10/29` via `203.0.113.9`, DNS `1.1.1.1` |
+
+BIOS on that combination has one successful Debian 13 install, plus reboot
+recovery for the one-shot rescue, kexec, and takeover. UEFI on that
+combination was not run: Supermicro's X8 FAQ says this AMI BIOS family has
+no UEFI boot mode and no UEFI BIOS update. QEMU/OVMF remains the only UEFI
+evidence. Ubuntu, AlmaLinux, Rocky, and Proxmox were not installed on this
+disk.
 
 ### Release gate
 
-Do not advertise the new code as production-ready until (at least):
+Do not advertise the new code as production-ready. The checks below are the
+current record, not a waiver:
 
-- CI lint with ShellCheck and unit tests; external review of all privileged code.
-- Pinned-supply-chain image build and reproducible hashes on a disposable host.
-- QEMU BIOS and UEFI rescue boot / IP / SSH authentication tests.
-- Full QEMU reinstall of each distro (including repo signatures + first boot).
-- Proxmox live bridge success, timeout rollback and reboot-during-pending test.
-- kexec and takeover VM failure injection with independent VM reset.
-- Physical NIC/kernel/storage compatibility matrix for actual target machines.
+- CI lint with ShellCheck and unit tests: passed on the test host (`make check`, 30 Python tests). Operator review of privileged actions is still open. See `docs/PRIVILEGED_REVIEW.md`.
+- Pinned Alpine minirootfs and a repeatable initramfs: passed when the operator key, network, epoch, host key, and root hash match.
+- QEMU BIOS and UEFI first-boot SSH and DNS: passed for Debian 13, Ubuntu 24.04, AlmaLinux 9.8, and Rocky Linux 9.8.
+- Proxmox live bridge success, timeout rollback, and reboot-during-pending: earlier QEMU result, not rerun, and not installed on this disk.
+- kexec and takeover reboot-back: passed in QEMU, and on this BIOS host. Neither path is the default.
+- Physical UEFI: not run. This X8DTN cannot boot UEFI.
+
+The status sentence stays "not production-ready" until an operator accepts
+the privileged-operations note. A physical UEFI pass still needs a different
+machine.

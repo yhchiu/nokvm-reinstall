@@ -182,7 +182,7 @@ class ExtendedTests(unittest.TestCase):
         self.assertIn('SOURCE_DATE_EPOCH', build)
         self.assertIn('NOKVM_RESCUE_HOSTKEY', build)
         self.assertIn('NOKVM_RESCUE_ROOT_HASH', build)
-        pin = (ROOT / 'rescue/alpine-minirootfs-3.24.4-x86_64.sha256').read_text(encoding='utf-8')
+        pin = (ROOT / 'rescue/alpine-minirootfs-3.24.4-x86_64.tar.gz.sha256').read_text(encoding='utf-8')
         self.assertIn(
             'cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012',
             pin,
